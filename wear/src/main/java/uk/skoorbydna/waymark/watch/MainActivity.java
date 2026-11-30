@@ -115,7 +115,7 @@ public class MainActivity extends androidx.activity.ComponentActivity implements
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         prefs = getSharedPreferences("waymark", MODE_PRIVATE);
-        getLifecycle().addObserver(new androidx.wear.ambient.AmbientLifecycleObserver(this, ambientCb));
+        getLifecycle().addObserver(androidx.wear.ambient.AmbientLifecycleObserverKt.AmbientLifecycleObserver(this, ambientCb));
 
         int side = (int) (getResources().getDisplayMetrics().widthPixels * 0.12);
         listScreen = new ScrollView(this);
