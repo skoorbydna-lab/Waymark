@@ -19,6 +19,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import org.osmdroid.config.Configuration;
+import org.osmdroid.config.IConfigurationProvider;
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory;
 import org.osmdroid.util.BoundingBox;
 import org.osmdroid.util.GeoPoint;
@@ -60,7 +61,7 @@ public class RouteActivity extends Activity implements NavService.Listener {
         setTitle(route.name);
 
         // Map tiles are cached on the phone (up to ~600 MB), so areas you've viewed work offline.
-        Configuration cfg = Configuration.getInstance();
+        IConfigurationProvider cfg = Configuration.getInstance();
         cfg.load(this, prefs);
         cfg.setUserAgentValue(getPackageName());
         File base = new File(getFilesDir(), "osmdroid");

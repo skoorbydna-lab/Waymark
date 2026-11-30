@@ -26,7 +26,7 @@ jobs:
       - name: Build APKs
         run: |
           set -o pipefail
-          gradle assembleRelease --stacktrace --no-daemon 2>&1 | tee build.log
+          gradle assembleRelease --continue --no-daemon 2>&1 | tee build.log
 
       - name: Publish APKs to the "latest" release
         env:
