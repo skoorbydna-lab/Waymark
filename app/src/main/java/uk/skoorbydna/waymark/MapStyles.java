@@ -6,8 +6,10 @@ import android.graphics.Color;
 
 import org.osmdroid.tileprovider.MapTileProviderBasic;
 import org.osmdroid.tileprovider.tilesource.ITileSource;
+import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase;
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory;
 import org.osmdroid.tileprovider.tilesource.XYTileSource;
+import org.osmdroid.util.MapTileIndex;
 import org.osmdroid.views.MapView;
 import org.osmdroid.views.overlay.Overlay;
 import org.osmdroid.views.overlay.TilesOverlay;
@@ -17,7 +19,7 @@ import java.util.List;
 
 /** The free map styles (no account or key needed) and the marked-trails overlay. */
 final class MapStyles {
-    static final String[] NAMES = {"Topo", "Street", "Cycle"};
+    static final String[] NAMES = {"Topo", "Street", "Cycle", "OS Outdoor", "OpenCycleMap", "TF Outdoors"};
 
     static final XYTileSource CYCLOSM = new XYTileSource("CyclOSM", 0, 20, 256, ".png", new String[]{
             "https://a.tile-cyclosm.openstreetmap.fr/cyclosm/",
@@ -30,17 +32,57 @@ final class MapStyles {
 
     static SharedPreferences prefs(Context c) { return c.getSharedPreferences("waymark", Context.MODE_PRIVATE); }
 
-    static int style(Context c) { return prefs(c).getInt("style", 0); }
+    static String osKey(Context c) { return prefs(c).getString("osKey", "").trim(); }
 
-    static ITileSource source(int s) {
-        if (s == 1) return TileSourceFactory.MAPNIK;
-        if (s == 2) return CYCLOSM;
-        return TileSourceFactory.OpenTopo;
+    static String tfKey(Context c) { return prefs(c).getString("tfKey", "").trim(); }
+
+    /** Styles 3–5 need a free API key (entered in Settings, never stored in the code). */
+    static boolean available(Context c, int s) {
+        if (s <= 2) return true;
+        if (s == 3) return !osKey(c).isEmpty();
+        return s < NAMES.length && !tfKey(c).isEmpty();
+    }
+
+    static int style(Context c) {
+        int s = prefs(c).getInt("style", 0);
+        return s >= 0 && s < NAMES.length && available(c, s) ? s : 0;
+    }
+
+    static int next(Context c, int cur) {
+        for (int i = 1; i <= NAMES.length; i++) {
+            int s = (cur + i) % NAMES.length;
+            if (available(c, s)) return s;
+        }
+        return 0;
+    }
+
+    /** A tile source whose URLs end with an API key. */
+    private static OnlineTileSourceBase keyed(String name, int min, int max, String base, final String query) {
+        return new OnlineTileSourceBase(name, min, max, 256, ".png", new String[]{base}, "") {
+            @Override
+            public String getTileURLString(long idx) {
+                return getBaseUrl() + MapTileIndex.getZoom(idx) + "/" + MapTileIndex.getX(idx) + "/"
+                        + MapTileIndex.getY(idx) + ".png" + query;
+            }
+        };
+    }
+
+    static ITileSource source(Context c, int s) {
+        switch (s) {
+            case 1: return TileSourceFactory.MAPNIK;
+            case 2: return CYCLOSM;
+            case 3: return keyed("OS-Outdoor", 7, 20, "https://api.os.uk/maps/raster/v1/zxy/Outdoor_3857/", "?key=" + osKey(c));
+            case 4: return keyed("TF-cycle", 0, 22, "https://tile.thunderforest.com/cycle/", "?apikey=" + tfKey(c));
+            case 5: return keyed("TF-outdoors", 0, 22, "https://tile.thunderforest.com/outdoors/", "?apikey=" + tfKey(c));
+            default: return TileSourceFactory.OpenTopo;
+        }
     }
 
     static String attribution(Context c) {
         int s = style(c);
         String a = s == 1 ? "© OpenStreetMap contributors" : s == 2 ? "© CyclOSM · OSM contributors"
+                : s == 3 ? "Contains OS data © Crown copyright and database rights"
+                : s >= 4 ? "Maps © Thunderforest · Data © OpenStreetMap contributors"
                 : "© OpenStreetMap contributors · OpenTopoMap (CC-BY-SA)";
         if (prefs(c).getBoolean("trails", false)) a += " · waymarkedtrails.org";
         return a;
@@ -48,7 +90,7 @@ final class MapStyles {
 
     /** Applies the chosen style and, if switched on, the marked hiking/cycling routes overlay. */
     static void apply(Context c, MapView map) {
-        map.setTileSource(source(style(c)));
+        map.setTileSource(source(c, style(c)));
         List<Overlay> old = new ArrayList<>();
         for (Overlay o : map.getOverlays()) if (o instanceof TilesOverlay) old.add(o);
         map.getOverlays().removeAll(old);

@@ -201,7 +201,7 @@ public class MapActivity extends Activity {
             else Toast.makeText(this, "Waiting for GPS…", Toast.LENGTH_SHORT).show();
         });
         styleBtn.setOnClickListener(v -> {
-            prefs.edit().putInt("style", (MapStyles.style(this) + 1) % MapStyles.NAMES.length).apply();
+            prefs.edit().putInt("style", MapStyles.next(this, MapStyles.style(this))).apply();
             MapStyles.apply(this, map);
             attrib.setText(MapStyles.attribution(this));
             refresh();

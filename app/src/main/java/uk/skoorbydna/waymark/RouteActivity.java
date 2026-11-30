@@ -149,7 +149,7 @@ public class RouteActivity extends Activity implements NavService.Listener {
         voiceBtn.setOnClickListener(v -> { prefs.edit().putBoolean("voice", !prefs.getBoolean("voice", true)).apply(); labels(); });
         followBtn.setOnClickListener(v -> { follow = !follow; labels(); onNavUpdate(); });
         styleBtn.setOnClickListener(v -> {
-            prefs.edit().putInt("style", (MapStyles.style(this) + 1) % MapStyles.NAMES.length).apply();
+            prefs.edit().putInt("style", MapStyles.next(this, MapStyles.style(this))).apply();
             MapStyles.apply(this, map);
             labels();
         });

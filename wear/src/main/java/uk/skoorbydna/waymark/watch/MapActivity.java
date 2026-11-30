@@ -22,7 +22,6 @@ import com.google.android.gms.location.LocationResult;
 import com.google.android.gms.location.LocationServices;
 import com.google.android.gms.location.Priority;
 
-import org.osmdroid.tileprovider.tilesource.TileSourceFactory;
 import org.osmdroid.util.GeoPoint;
 import org.osmdroid.views.MapView;
 import org.osmdroid.views.overlay.Marker;
@@ -39,12 +38,6 @@ import uk.skoorbydna.waymark.core.Route;
  * cached. GPS runs only while this screen is open, so it costs nothing once you leave it.
  */
 public class MapActivity extends Activity {
-
-    static final org.osmdroid.tileprovider.tilesource.XYTileSource CYCLOSM =
-            new org.osmdroid.tileprovider.tilesource.XYTileSource("CyclOSM", 0, 20, 256, ".png", new String[]{
-                    "https://a.tile-cyclosm.openstreetmap.fr/cyclosm/",
-                    "https://b.tile-cyclosm.openstreetmap.fr/cyclosm/",
-                    "https://c.tile-cyclosm.openstreetmap.fr/cyclosm/"}, "© CyclOSM · OpenStreetMap contributors");
 
     private MapView map;
     private Marker me;
@@ -76,8 +69,7 @@ public class MapActivity extends Activity {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
         map = new MapView(this);
-        int style = getSharedPreferences("waymark", MODE_PRIVATE).getInt("style", 0);
-        map.setTileSource(style == 1 ? TileSourceFactory.MAPNIK : style == 2 ? CYCLOSM : TileSourceFactory.OpenTopo);
+        map.setTileSource(MapStyles.source(this, MapStyles.style(this)));
         map.setMultiTouchControls(true);
         map.setTilesScaledToDpi(true);
         map.getZoomController().setVisibility(org.osmdroid.views.CustomZoomButtonsController.Visibility.NEVER);
@@ -155,7 +147,7 @@ public class MapActivity extends Activity {
         back.setOnClickListener(v -> finish());
 
         TextView attrib = new TextView(this);
-        attrib.setText(style == 1 ? "© OSM" : style == 2 ? "© CyclOSM · OSM" : "© OSM · OpenTopoMap");
+        attrib.setText(MapStyles.attribution(this));
         attrib.setTextSize(8);
         attrib.setTextColor(0xFF222222);
         FrameLayout.LayoutParams alp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
