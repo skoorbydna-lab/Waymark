@@ -20,7 +20,7 @@ import uk.skoorbydna.waymark.core.Units;
 public class SettingsActivity extends Activity {
 
     private SharedPreferences prefs;
-    private Button units, mode, voice, style, trails, rotate, night;
+    private Button units, mode, voice, style, trails, rotate, night, autoPause;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -41,6 +41,7 @@ public class SettingsActivity extends Activity {
 
         units = item(col, "Units", "Metric: km, m. Imperial: miles, yards, feet. Also sent to the watch.");
         mode = item(col, "Activity", "Sets turn-warning distance and GPS rate. Also sent to the watch.");
+        autoPause = item(col, "Auto-pause", "Stops the Time clock when you stop moving for 10 s, and restarts it when you move. Also sent to the watch.");
         voice = item(col, "Voice directions (phone)", "Spoken turns and off-route warnings.");
         style = item(col, "Map style", "Topo = OpenTopoMap (contours, paths). Street = OpenStreetMap. Cycle = CyclOSM (cycle lanes, surfaces). Also used by the watch map. OS and Thunderforest styles appear once their keys are saved below.");
         rotate = item(col, "Map rotation", "Heading up turns the map to face the way you're going (phone and watch).");
@@ -65,6 +66,11 @@ public class SettingsActivity extends Activity {
             labels();
         });
         trails.setOnClickListener(v -> { prefs.edit().putBoolean("trails", !prefs.getBoolean("trails", false)).apply(); labels(); });
+        autoPause.setOnClickListener(v -> {
+            prefs.edit().putBoolean("autoPause", !prefs.getBoolean("autoPause", false)).apply();
+            pushToWatch(this);
+            labels();
+        });
         rotate.setOnClickListener(v -> {
             prefs.edit().putBoolean("rotate", !prefs.getBoolean("rotate", true)).apply();
             pushToWatch(this);
@@ -214,6 +220,7 @@ public class SettingsActivity extends Activity {
         style.setText(MapStyles.NAMES[MapStyles.style(this)]);
         trails.setText(prefs.getBoolean("trails", false) ? "On" : "Off");
         rotate.setText(prefs.getBoolean("rotate", true) ? "Heading up" : "North up");
+        autoPause.setText(prefs.getBoolean("autoPause", false) ? "On" : "Off");
         night.setText(prefs.getBoolean("night", false) ? "On" : "Off");
     }
 
@@ -225,6 +232,7 @@ public class SettingsActivity extends Activity {
         req.getDataMap().putString("mode", p.getString("mode", "walk"));
         req.getDataMap().putInt("style", p.getInt("style", 0));
         req.getDataMap().putBoolean("rotate", p.getBoolean("rotate", true));
+        req.getDataMap().putBoolean("autoPause", p.getBoolean("autoPause", false));
         req.getDataMap().putInt("watchGrid", p.getInt("watchGrid", 4));
         req.getDataMap().putString("watchFields", p.getString("watchFields", ""));
         req.getDataMap().putBoolean("night", p.getBoolean("night", false));

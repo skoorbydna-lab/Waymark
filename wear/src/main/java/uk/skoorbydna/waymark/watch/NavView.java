@@ -94,7 +94,8 @@ public class NavView extends View {
         setBackgroundColor(Color.BLACK);
     }
 
-    private int page; // 0 route, 1 stats, 2 height profile
+    // Pages (tap to move on): 0 route/map with info, 1 route/map clean (no bars), 2 data, 3 height profile.
+    private int page;
 
     public void cycleZoom() {
         zoom = (zoom + 1) % RADII.length;
@@ -107,13 +108,13 @@ public class NavView extends View {
         invalidate();
     }
 
-    public boolean showingStats() { return page == 1; }
+    public boolean showingStats() { return page == 2; }
 
-    public boolean showingRoute() { return page == 0; }
+    public boolean showingRoute() { return page <= 1; }
 
     /** Tap: route → stats → height profile → route. */
     public void toggleStats() {
-        page = (page + 1) % (NavService.nav == null ? 2 : 3); // no height page when just recording
+        page = (page + 1) % (NavService.nav == null ? 3 : 4); // no height page when just recording
         invalidate();
     }
 
@@ -226,11 +227,19 @@ public class NavView extends View {
 
 
     private final Path trackPath = new Path();
+    private final Paint actual = new Paint(Paint.ANTI_ALIAS_FLAG);
+    {
+        actual.setColor(0xFFFF3DCB);
+        actual.setStyle(Paint.Style.STROKE);
+        actual.setStrokeWidth(2.2f * getResources().getDisplayMetrics().density);
+        actual.setStrokeJoin(Paint.Join.ROUND);
+        actual.setStrokeCap(Paint.Cap.ROUND);
+    }
 
     /** Recording without a route: the path walked so far, and where you are. */
     private void drawRecording(Canvas c, int w, int h) {
-        if (mapMode && page != 0) c.drawColor(Color.BLACK);
-        if (page == 1) {
+        if (mapMode && page >= 2) c.drawColor(Color.BLACK);
+        if (page == 2) {
             drawStats(c, null, null, w, h);
             return;
         }
@@ -260,7 +269,7 @@ public class NavView extends View {
             casing.setStrokeWidth(ahead.getStrokeWidth() * 1.8f);
             c.drawPath(trackPath, casing);
         }
-        c.drawPath(trackPath, ahead);
+        c.drawPath(trackPath, actual);
         float a = w * 0.045f;
         tri.reset();
         tri.moveTo(cx, cy - a * 1.4f);
@@ -269,14 +278,15 @@ public class NavView extends View {
         tri.lineTo(cx - a, cy + a);
         tri.close();
         c.drawPath(tri, me);
+        if (page == 1) return; // clean map
         if (mapMode) {
             band.setColor(0xB0000000);
             c.drawRect(0, 0, w, h * 0.31f, band);
             c.drawRect(0, h * 0.8f, w, h, band);
         }
-        bigText.setColor(Color.WHITE);
-        c.drawText(Route.formatDistance(st.distance), cx, h * 0.20f, bigText);
-        c.drawText("\u25CF REC  " + Units.duration(st.elapsed(System.currentTimeMillis())), cx, h * 0.28f, smallText);
+        bigText.setColor(st.isPaused() ? 0xFFFFC94D : Color.WHITE);
+        c.drawText(st.isPaused() ? "Paused" : Route.formatDistance(st.distance), cx, h * 0.20f, bigText);
+        c.drawText((st.isPaused() ? "\u23F8 " : "\u25CF REC  ") + Units.duration(st.elapsed(System.currentTimeMillis())), cx, h * 0.28f, smallText);
         smallText.setTextSize(w * 0.05f);
         c.drawText("\u25BE map · GPS " + NavService.currentInterval / 1000 + "s", cx, h * 0.93f, smallText);
     }
@@ -297,12 +307,12 @@ public class NavView extends View {
         }
         Navigator.State s = n.state();
         Route r = n.route;
-        if (mapMode && page != 0) c.drawColor(Color.BLACK); // data pages stay plain
-        if (page == 1) {
+        if (mapMode && page >= 2) c.drawColor(Color.BLACK); // data pages stay plain
+        if (page == 2) {
             drawStats(c, n, s, w, h);
             return;
         }
-        if (page == 2) {
+        if (page == 3) {
             drawProfile(c, s, r, w, h);
             return;
         }
@@ -340,10 +350,23 @@ public class NavView extends View {
             casing.set(ahead);
             casing.setColor(0xCC000000);
             casing.setStrokeWidth(ahead.getStrokeWidth() * 1.8f);
+            c.drawPath(path, casing);
             c.drawPath(path2, casing);
         }
-        c.drawPath(path, done);
+        // The whole route stays orange; the path you've actually taken goes on top as a thin magenta line.
+        c.drawPath(path, ahead);
         c.drawPath(path2, ahead);
+        Track tk = NavService.track;
+        if (tk != null && tk.size() > 1) {
+            trackPath.reset();
+            int tn = tk.size();
+            for (int i = 0; i < tn; i++) {
+                double dx = r.projX(tk.lat(i), tk.lon(i)) - s.x, dy = r.projY(tk.lat(i), tk.lon(i)) - s.y;
+                float sx = (float) (cx + (dx * cos - dy * sin) * scale), sy = (float) (cy - (dx * sin + dy * cos) * scale);
+                if (i == 0) trackPath.moveTo(sx, sy); else trackPath.lineTo(sx, sy);
+            }
+            c.drawPath(trackPath, actual);
+        }
 
         // Upcoming turns.
         float dotR = getResources().getDisplayMetrics().density * 4;
@@ -373,10 +396,18 @@ public class NavView extends View {
         tri.close();
         c.drawPath(tri, me);
 
+        if (page == 1) return; // clean map: no bars or text
         if (mapMode) {
             band.setColor(0xB0000000);
             c.drawRect(0, 0, w, h * 0.31f, band);
             c.drawRect(0, h * 0.8f, w, h, band);
+        }
+        if (NavService.stats != null && NavService.stats.isPaused()) {
+            bigText.setColor(0xFFFFC94D);
+            c.drawText("Paused", cx, h * 0.20f, bigText);
+            c.drawText(NavService.stats.paused ? "long-press › Resume" : "auto-paused", cx, h * 0.28f, smallText);
+            c.drawText(Route.formatDistance(s.remaining) + " to go", cx, h * 0.86f, smallText);
+            return;
         }
         // Text.
         String top, sub;

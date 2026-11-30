@@ -10,12 +10,39 @@ public final class Stats {
     private long startMs = -1, lastMs;
     private double lastLat, lastLon;
 
+    // Pausing: the Time field leaves out paused periods.
+    public boolean paused;              // paused with the Pause button
+    public boolean autoPaused;          // stopped moving for a while (if auto-pause is on)
+    public boolean autoPause;           // setting
+    private long pausedMs, pauseStart = -1, lastMoving = -1;
+    private boolean reanchor;
+
+    /** Pause / resume from the button. While paused, fixes are ignored. */
+    public void setPaused(boolean p, long now) {
+        if (p == paused) return;
+        paused = p;
+        if (p) {
+            if (pauseStart < 0) pauseStart = now;
+        } else {
+            if (pauseStart >= 0) { pausedMs += Math.max(0, now - pauseStart); pauseStart = -1; }
+            autoPaused = false;
+            reanchor = true; // don't count the jump from where you paused
+            lastMoving = now;
+        }
+    }
+
+    public boolean isPaused() { return paused || autoPaused; }
+
     /** gpsSpeed / gpsBearing may be NaN when the fix has none. */
     public void add(double lat, double lon, long timeMs, float gpsSpeed, float gpsBearing, float accuracy) {
-        if (startMs < 0) {
-            startMs = lastMs = timeMs;
+        if (paused) return;
+        if (startMs < 0 || reanchor) {
+            if (startMs < 0) startMs = timeMs;
+            lastMs = timeMs;
+            lastMoving = timeMs;
             lastLat = lat;
             lastLon = lon;
+            reanchor = false;
             return;
         }
         double dt = (timeMs - lastMs) / 1000.0;
@@ -26,8 +53,18 @@ public final class Stats {
             // Standing still (or GPS jitter): don't count it, and keep the old anchor point.
             speed = Float.isNaN(gpsSpeed) ? 0 : gpsSpeed;
             if (dt > 60) lastMs = timeMs;
+            // Auto-pause after 10 s without moving (backdated to when you stopped).
+            if (autoPause && !autoPaused && lastMoving >= 0 && timeMs - lastMoving >= 10000) {
+                autoPaused = true;
+                pauseStart = lastMoving;
+            }
             return;
         }
+        if (autoPaused) {
+            autoPaused = false;
+            if (pauseStart >= 0) { pausedMs += Math.max(0, timeMs - pauseStart); pauseStart = -1; }
+        }
+        lastMoving = timeMs;
         double v = d / dt;
         if (v > 0.4) movingMs += (long) (dt * 1000);
         distance += d;
@@ -40,7 +77,12 @@ public final class Stats {
 
     public boolean started() { return startMs >= 0; }
 
-    public long elapsed(long now) { return startMs < 0 ? 0 : Math.max(0, now - startMs); }
+    /** Time since the start, leaving out paused periods. */
+    public long elapsed(long now) {
+        if (startMs < 0) return 0;
+        long p = pausedMs + (pauseStart >= 0 ? Math.max(0, now - pauseStart) : 0);
+        return Math.max(0, now - startMs - p);
+    }
 
     /** Average moving speed, m/s. */
     public double avgSpeed() { return movingMs < 30000 ? speed : distance / (movingMs / 1000.0); }

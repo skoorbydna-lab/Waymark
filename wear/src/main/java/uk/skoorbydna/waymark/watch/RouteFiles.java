@@ -70,6 +70,26 @@ final class RouteFiles {
         tmp.renameTo(new File(dir(c), id + ".wpm"));
     }
 
+    /** Removed on the watch by you: remembered so it isn't pulled back from the phone (unless re-sent). */
+    static void removeByUser(Context c, String id) {
+        remove(c, id);
+        android.content.SharedPreferences p = c.getSharedPreferences("waymark", Context.MODE_PRIVATE);
+        java.util.Set<String> gone = new java.util.HashSet<>(p.getStringSet("removed", new java.util.HashSet<>()));
+        gone.add(id);
+        p.edit().putStringSet("removed", gone).apply();
+    }
+
+    static boolean wasRemoved(Context c, String id) {
+        return c.getSharedPreferences("waymark", Context.MODE_PRIVATE)
+                .getStringSet("removed", new java.util.HashSet<>()).contains(id);
+    }
+
+    static void unremove(Context c, String id) {
+        android.content.SharedPreferences p = c.getSharedPreferences("waymark", Context.MODE_PRIVATE);
+        java.util.Set<String> gone = new java.util.HashSet<>(p.getStringSet("removed", new java.util.HashSet<>()));
+        if (gone.remove(id)) p.edit().putStringSet("removed", gone).apply();
+    }
+
     static void remove(Context c, String id) {
         new File(dir(c), id + ".wpm").delete();
     }
@@ -83,7 +103,7 @@ final class RouteFiles {
             try {
                 for (DataItem item : buf) {
                     String id = idFromPath(item.getUri().getPath());
-                    if (!new File(dir(c), id + ".wpm").exists()) {
+                    if (!new File(dir(c), id + ".wpm").exists() && !wasRemoved(c, id)) {
                         try { save(c, item); changed = true; } catch (Exception ignored) { }
                     }
                 }

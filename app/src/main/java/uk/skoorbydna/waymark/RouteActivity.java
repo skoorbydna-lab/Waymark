@@ -60,6 +60,9 @@ public class RouteActivity extends Activity implements NavService.Listener {
     private Button startBtn, modeBtn, followBtn, profileBtn;
     private ElevationView profile;
     private Marker probe;
+    private Polyline actual;
+    private final List<GeoPoint> actualPts = new ArrayList<>();
+    private int actualShown;
     private View infoPanel, navBarView;
     private Button hideBtn;
     private CompassButton compass;
@@ -117,6 +120,13 @@ public class RouteActivity extends Activity implements NavService.Listener {
         map.getOverlays().add(line);
         map.getOverlays().add(dot(pts.get(0), Ui.GREEN, 8));
         map.getOverlays().add(dot(pts.get(pts.size() - 1), Ui.RED, 8));
+        // The path you've actually taken: a thin magenta line over the (always orange) route.
+        actual = new Polyline(map);
+        actual.getOutlinePaint().setColor(0xFFFF3DCB);
+        actual.getOutlinePaint().setStrokeWidth(dp(3));
+        actual.getOutlinePaint().setStrokeCap(Paint.Cap.ROUND);
+        actual.setInfoWindow(null);
+        map.getOverlays().add(actual);
         me = dot(pts.get(0), Ui.BLUE, 10);
         me.setEnabled(false);
         map.getOverlays().add(me);
@@ -281,6 +291,11 @@ public class RouteActivity extends Activity implements NavService.Listener {
         watchBtn.setOnClickListener(v -> RouteStore.sendToWatch(this, id, route,
                 (ok, msg) -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show()));
         modeBtn.setOnClickListener(v -> {
+            if (navigating()) {
+                Stats pst = NavService.stats;
+                NavService.setPaused(this, pst == null || !pst.paused);
+                return;
+            }
             prefs.edit().putString("mode", Navigator.nextMode(prefs.getString("mode", "walk"))).apply();
             SettingsActivity.pushToWatch(this);
             labels();
@@ -359,7 +374,8 @@ public class RouteActivity extends Activity implements NavService.Listener {
             boolean on = navigating();
             startBtn.setText(on ? "Stop" : "Start");
             startBtn.setBackground(Ui.button(this, "", on ? Ui.DANGER : Ui.PRIMARY).getBackground());
-            modeBtn.setVisibility(on ? View.GONE : View.VISIBLE);
+            Stats pst = NavService.stats;
+            modeBtn.setText(on ? (pst != null && pst.paused ? "\u25B6 Resume" : "\u23F8 Pause") : Navigator.modeLabel(prefs.getString("mode", "walk")));
             overview.setVisibility(on ? View.GONE : View.VISIBLE);
             live.setVisibility(on ? View.VISIBLE : View.GONE);
             if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -387,7 +403,12 @@ public class RouteActivity extends Activity implements NavService.Listener {
                 updateStats();
                 return;
             }
-            if (s.arrived) {
+            if (NavService.stats != null && NavService.stats.isPaused()) {
+                arrow.setText("\u23F8");
+                arrow.setTextColor(0xFFFFC94D);
+                cardMain.setText("Paused");
+                cardSub.setText(NavService.stats.paused ? "Tap Resume to carry on" : "Auto-paused – starts again when you move");
+            } else if (s.arrived) {
                 arrow.setText("⚑");
                 arrow.setTextColor(Ui.GREEN);
                 cardMain.setText("Arrived");
@@ -410,6 +431,14 @@ public class RouteActivity extends Activity implements NavService.Listener {
                 cardSub.setText("to the finish");
             }
             profile.setPosition(s.along);
+            uk.skoorbydna.waymark.core.Track tk = NavService.track;
+            if (tk != null) {
+                int tn = tk.size();
+                if (tn < actualShown) { actualPts.clear(); actualShown = 0; }
+                for (int i = actualShown; i < tn; i++) actualPts.add(new GeoPoint(tk.lat(i), tk.lon(i)));
+                actualShown = tn;
+                actual.setPoints(actualPts);
+            }
             GeoPoint gp = toGeo(s.x, s.y);
             me.setPosition(gp);
             me.setEnabled(true);

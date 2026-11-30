@@ -22,7 +22,48 @@ import uk.skoorbydna.waymark.core.Navigator;
 import uk.skoorbydna.waymark.core.Route;
 import uk.skoorbydna.waymark.core.Units;
 
-public class MainActivity extends Activity implements NavService.Listener {
+public class MainActivity extends androidx.activity.ComponentActivity implements NavService.Listener {
+
+    // ---- Wrist down (ambient). The app handles this itself so the watch doesn't jump back to the
+    // watch face mid-walk. "Off" shows an all-black screen (OLED pixels off = screen effectively off).
+    private boolean ambient;
+    private android.view.View blackScreen;
+    private final androidx.wear.ambient.AmbientLifecycleObserver.AmbientLifecycleCallback ambientCb =
+            new androidx.wear.ambient.AmbientLifecycleObserver.AmbientLifecycleCallback() {
+                @Override
+                public void onEnterAmbient(androidx.wear.ambient.AmbientLifecycleObserver.AmbientDetails details) {
+                    ambient = true;
+                    ticker.removeCallbacks(tick);
+                    dropNavMap();
+                    if (prefs.getBoolean("wristOff", true)) {
+                        if (blackScreen == null) {
+                            blackScreen = new android.view.View(MainActivity.this);
+                            blackScreen.setBackgroundColor(Color.BLACK);
+                        }
+                        setContentView(blackScreen);
+                    } else if (navScreen.getParent() != null) {
+                        navView.invalidate();
+                    }
+                }
+
+                @Override
+                public void onUpdateAmbient() {
+                    if (!prefs.getBoolean("wristOff", true) && navScreen.getParent() != null) navView.invalidate();
+                }
+
+                @Override
+                public void onExitAmbient() {
+                    ambient = false;
+                    ticker.post(tick);
+                    if (NavService.active && !inMenu) {
+                        setContentView(navScreen);
+                        onNavUpdate();
+                    } else {
+                        setContentView(listScreen);
+                        showList();
+                    }
+                }
+            };
 
     private static volatile MainActivity current;
 
@@ -60,7 +101,7 @@ public class MainActivity extends Activity implements NavService.Listener {
     private final Runnable tick = new Runnable() {
         @Override
         public void run() {
-            if ((navView.showingStats() || NavService.nav == null) && navScreen.getParent() != null) navView.invalidate();
+            if (!ambient && (navView.showingStats() || NavService.nav == null) && navScreen.getParent() != null) navView.invalidate();
             ticker.postDelayed(this, 1000);
         }
     };
@@ -74,6 +115,7 @@ public class MainActivity extends Activity implements NavService.Listener {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         prefs = getSharedPreferences("waymark", MODE_PRIVATE);
+        getLifecycle().addObserver(new androidx.wear.ambient.AmbientLifecycleObserver(this, ambientCb));
 
         int side = (int) (getResources().getDisplayMetrics().widthPixels * 0.12);
         listScreen = new ScrollView(this);
@@ -95,13 +137,16 @@ public class MainActivity extends Activity implements NavService.Listener {
         });
         // Long-press: activity menu.
         navView.setOnLongClickListener(v -> {
-            String[] items = {"\u2630  Menu", "\u25A6  Data screen", "\u25CE  Map", "\u25A0  Stop & save", "Cancel"};
+            boolean paused = NavService.stats != null && NavService.stats.paused;
+            String[] items = {paused ? "\u25B6  Resume" : "\u23F8  Pause", "\u2630  Menu", "\u25A6  Data screen",
+                    "\u25CE  Map", "\u25A0  Stop & save", "Cancel"};
             new AlertDialog.Builder(this)
                     .setItems(items, (d, w) -> {
-                        if (w == 0) { inMenu = true; showList(); }
-                        else if (w == 1) startActivity(new android.content.Intent(this, DataActivity.class));
-                        else if (w == 2) startActivity(new android.content.Intent(this, MapActivity.class));
-                        else if (w == 3) NavService.stop(this);
+                        if (w == 0) { NavService.setPaused(this, !paused); navView.invalidate(); }
+                        else if (w == 1) { inMenu = true; showList(); }
+                        else if (w == 2) startActivity(new android.content.Intent(this, DataActivity.class));
+                        else if (w == 3) startActivity(new android.content.Intent(this, MapActivity.class));
+                        else if (w == 4) NavService.stop(this);
                     })
                     .show();
             return true;
@@ -137,6 +182,7 @@ public class MainActivity extends Activity implements NavService.Listener {
     @Override
     public void onNavUpdate() {
         runOnUiThread(() -> {
+            if (ambient && prefs.getBoolean("wristOff", true)) return; // screen is black: nothing to draw
             if (NavService.active && !inMenu) {
                 if (navScreen.getParent() == null) setContentView(navScreen);
                 setupNavMap();
@@ -176,7 +222,7 @@ public class MainActivity extends Activity implements NavService.Listener {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus && NavService.active && !inMenu) {
+        if (hasFocus && NavService.active && !inMenu && !ambient) {
             dropNavMap();
             onNavUpdate();
         }
@@ -257,6 +303,20 @@ public class MainActivity extends Activity implements NavService.Listener {
                 if (NavService.active) Toast.makeText(this, "Stop the current activity first", Toast.LENGTH_SHORT).show();
                 else begin(id);
             });
+            // Long-press to remove the route from the watch.
+            final String rname = r.name;
+            b.setOnLongClickListener(v -> {
+                if (id.equals(NavService.running)) {
+                    Toast.makeText(this, "Stop following it first", Toast.LENGTH_SHORT).show();
+                    return true;
+                }
+                new AlertDialog.Builder(this)
+                        .setMessage("Remove " + rname + " from the watch?")
+                        .setPositiveButton("Remove", (d, w) -> { RouteFiles.removeByUser(this, id); showList(); })
+                        .setNegativeButton("Cancel", null)
+                        .show();
+                return true;
+            });
             list.addView(b);
         }
 
@@ -265,12 +325,16 @@ public class MainActivity extends Activity implements NavService.Listener {
         Button turns = button("", 0xFF1A211D);
         Button units = button("", 0xFF1A211D);
         Button mapUnder = button("", 0xFF1A211D);
+        Button wrist = button("", 0xFF1A211D);
+        Button autoP = button("", 0xFF1A211D);
         Button data = button("\u25A6  Data screen", 0xFF1A211D);
         data.setOnClickListener(v -> startActivity(new android.content.Intent(this, DataActivity.class)));
         Runnable label = () -> {
             mode.setText("Activity: " + Navigator.modeLabel(prefs.getString("mode", "walk")));
             units.setText("Units: " + (prefs.getBoolean("imperial", false) ? "Miles" : "Km"));
             mapUnder.setText("Map under route: " + (prefs.getBoolean("mapUnder", true) ? "On" : "Off"));
+            wrist.setText("Wrist down: " + (prefs.getBoolean("wristOff", true) ? "Screen off" : "Dimmed"));
+            autoP.setText("Auto-pause: " + (prefs.getBoolean("autoPause", false) ? "On" : "Off"));
             saver.setText("Battery saver: " + (prefs.getBoolean("saver", true) ? "On" : "Off"));
             turns.setText("Turn buzzes: " + (prefs.getBoolean("turns", true) ? "On" : "Off"));
         };
@@ -290,11 +354,15 @@ public class MainActivity extends Activity implements NavService.Listener {
         list.addView(units);
         mapUnder.setOnClickListener(v -> { prefs.edit().putBoolean("mapUnder", !prefs.getBoolean("mapUnder", true)).apply(); label.run(); });
         list.addView(mapUnder);
+        wrist.setOnClickListener(v -> { prefs.edit().putBoolean("wristOff", !prefs.getBoolean("wristOff", true)).apply(); label.run(); });
+        autoP.setOnClickListener(v -> { prefs.edit().putBoolean("autoPause", !prefs.getBoolean("autoPause", false)).apply(); label.run(); });
+        list.addView(wrist);
+        list.addView(autoP);
         list.addView(data);
         list.addView(saver);
         list.addView(turns);
 
-        TextView help = text("Buzzes: 2 = left, 3 = right, 4 = turn around, long = off route, 1 = back on route.\nWhile navigating: crown zooms, tap for stats then height profile, tap the bottom for the map, long-press for the menu (data screen, stop).", 11, 0xFF999999);
+        TextView help = text("Long-press a route to remove it.\nBuzzes: 2 = left, 3 = right, 4 = turn around, long = off route, 1 = back on route.\nWhile navigating: crown zooms, tap to step through clean map › data › height, tap the bottom for the map, long-press for the menu (pause, data screen, stop).", 11, 0xFF999999);
         help.setGravity(Gravity.CENTER);
         help.setPadding(0, dp(8), 0, 0);
         list.addView(help);

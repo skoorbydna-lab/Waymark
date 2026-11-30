@@ -81,6 +81,17 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
         if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
     }
 
+    /** Pause button: time stops and nothing is recorded; navigation alerts carry on. */
+    static void setPaused(Context c, boolean pause) {
+        Stats st = stats;
+        if (st == null || !active) return;
+        st.setPaused(pause, System.currentTimeMillis());
+        Vibrator v = c.getSystemService(Vibrator.class);
+        if (v != null && v.hasVibrator()) v.vibrate(VibrationEffect.createWaveform(pause ? new long[]{0, 60, 80, 60} : new long[]{0, 200}, -1));
+        Listener l = listener;
+        if (l != null) l.onNavUpdate();
+    }
+
     static void stop(Context c) {
         c.startService(new Intent(c, NavService.class).setAction("stop"));
     }
@@ -105,6 +116,7 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
         voice = intent.getBooleanExtra("voice", true);
         nav = r == null ? null : new Navigator(r, mode, false, true);
         stats = new Stats();
+        stats.autoPause = getSharedPreferences("waymark", MODE_PRIVATE).getBoolean("autoPause", false);
         track = new Track();
         hasFix = false;
         active = true;
@@ -153,7 +165,7 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
                 l.hasSpeed() ? l.getSpeed() : Float.NaN, l.hasBearing() ? l.getBearing() : Float.NaN,
                 l.hasAccuracy() ? l.getAccuracy() : Float.NaN);
         if (l.hasAltitude()) stats.altitude = l.getAltitude();
-        track.add(l.getLatitude(), l.getLongitude(), l.hasAltitude() ? (float) l.getAltitude() : Float.NaN, l.getTime());
+        if (!stats.paused) track.add(l.getLatitude(), l.getLongitude(), l.hasAltitude() ? (float) l.getAltitude() : Float.NaN, l.getTime());
         lastLat = l.getLatitude();
         lastLon = l.getLongitude();
         hasFix = true;

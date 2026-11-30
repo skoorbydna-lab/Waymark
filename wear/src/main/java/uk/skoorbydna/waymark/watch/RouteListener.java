@@ -25,6 +25,8 @@ public class RouteListener extends WearableListenerService {
             }
             if (path == null || !path.startsWith("/route/")) continue;
             if (e.getType() == DataEvent.TYPE_CHANGED) {
+                // Sent (again) from the phone: bring it back even if it was removed on the watch.
+                RouteFiles.unremove(this, RouteFiles.idFromPath(path));
                 try { RouteFiles.save(this, e.getDataItem()); changed = true; } catch (Exception ignored) { }
             } else if (e.getType() == DataEvent.TYPE_DELETED) {
                 String id = RouteFiles.idFromPath(path);
@@ -41,6 +43,7 @@ public class RouteListener extends WearableListenerService {
                 .putString("mode", m.getString("mode", "walk"))
                 .putInt("style", m.getInt("style", 0))
                 .putBoolean("rotate", m.getBoolean("rotate", true))
+                .putBoolean("autoPause", m.getBoolean("autoPause", false))
                 .putInt("watchGrid", m.getInt("watchGrid", 4))
                 .putString("watchFields", m.getString("watchFields", ""))
                 .putBoolean("night", m.getBoolean("night", false))

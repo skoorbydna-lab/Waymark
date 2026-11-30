@@ -137,6 +137,21 @@ public class MapActivity extends Activity implements NavService.Listener {
         FrameLayout.LayoutParams cplp = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.END);
         cplp.setMargins(0, dp(12), dp(12), 0);
         frame.addView(compass, cplp);
+
+        // Full-screen map (hides the panel and page bar). Shown when not planning.
+        fullBtn = Ui.button(this, "\u2922", Ui.SECONDARY);
+        fullBtn.setTextSize(20);
+        android.graphics.drawable.GradientDrawable fb = new android.graphics.drawable.GradientDrawable();
+        fb.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        fb.setColor(0xF01A211D);
+        fullBtn.setBackground(fb);
+        FrameLayout.LayoutParams fblp = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.END);
+        fblp.setMargins(0, dp(68), dp(12), 0);
+        frame.addView(fullBtn, fblp);
+        fullBtn.setOnClickListener(v -> {
+            prefs.edit().putBoolean("mapFull", !prefs.getBoolean("mapFull", false)).apply();
+            applyFull();
+        });
         boolean land = getResources().getConfiguration().orientation
                 == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
         LinearLayout body = new LinearLayout(this);
@@ -213,7 +228,12 @@ public class MapActivity extends Activity implements NavService.Listener {
         recGridBox = new LinearLayout(this);
         recPanel.addView(recGridBox);
         LinearLayout recRow = new LinearLayout(this);
-        Button stopRec = Ui.rowButton(recRow, "\u25A0 Stop & save", Ui.DANGER);
+        Button stopRec = Ui.rowButton(recRow, "\u25A0 Stop", Ui.DANGER);
+        pauseRec = Ui.rowButton(recRow, "\u23F8 Pause", Ui.SECONDARY);
+        pauseRec.setOnClickListener(v -> {
+            uk.skoorbydna.waymark.core.Stats pst = NavService.stats;
+            NavService.setPaused(this, pst == null || !pst.paused);
+        });
         Button dataBtn = Ui.rowButton(recRow, "\u25A6 Data", Ui.SECONDARY);
         Button centre2 = Ui.rowButton(recRow, "Centre", Ui.SECONDARY);
         recPanel.addView(recRow);
@@ -244,12 +264,15 @@ public class MapActivity extends Activity implements NavService.Listener {
             psv.setBackgroundColor(Ui.SURFACE);
             psv.addView(panel);
             body.addView(psv, new LinearLayout.LayoutParams(0, -1, 1f));
+            panelHolder = psv;
         } else {
             body.addView(panel);
+            panelHolder = panel;
         }
         root.addView(NavBar.bar(this, getIntent().getBooleanExtra("plan", false) ? NavBar.PLAN : NavBar.MAP));
         setContentView(root);
         navBarIndex = root.getChildCount() - 1;
+        navBarView = root.getChildAt(navBarIndex);
         del.setOnClickListener(v -> deletePoint(selected));
         desel.setOnClickListener(v -> { selected = -1; redraw(); });
 
@@ -300,6 +323,8 @@ public class MapActivity extends Activity implements NavService.Listener {
     private CompassButton compass;
     private LinearLayout recPanel, recGridBox;
     private DataGrid recGrid;
+    private Button pauseRec, fullBtn;
+    private android.view.View panelHolder, navBarView;
     private Polyline trackLine;
     private int trackShown;
     private boolean follow = true;
@@ -311,6 +336,16 @@ public class MapActivity extends Activity implements NavService.Listener {
             ticker.postDelayed(this, 1000);
         }
     };
+
+    /** Full-screen map: hides the panel and page bar (never while planning, which needs the buttons). */
+    private void applyFull() {
+        if (panelHolder == null || fullBtn == null) return;
+        boolean full = prefs.getBoolean("mapFull", false) && !planning;
+        panelHolder.setVisibility(full ? android.view.View.GONE : android.view.View.VISIBLE);
+        if (navBarView != null) navBarView.setVisibility(full ? android.view.View.GONE : android.view.View.VISIBLE);
+        fullBtn.setText(full ? "\u2921" : "\u2922");
+        fullBtn.setVisibility(planning ? android.view.View.GONE : android.view.View.VISIBLE);
+    }
 
     private static boolean recording() { return NavService.active && NavService.running == null; }
 
@@ -376,7 +411,9 @@ public class MapActivity extends Activity implements NavService.Listener {
         planning = intent.getBooleanExtra("plan", planning);
         LinearLayout root = (LinearLayout) ((android.view.ViewGroup) findViewById(android.R.id.content)).getChildAt(0);
         root.removeViewAt(navBarIndex);
-        root.addView(NavBar.bar(this, planning ? NavBar.PLAN : NavBar.MAP), navBarIndex);
+        navBarView = NavBar.bar(this, planning ? NavBar.PLAN : NavBar.MAP);
+        root.addView(navBarView, navBarIndex);
+        applyFull();
         refresh();
         if (intent.getBooleanExtra("record", false)) { intent.removeExtra("record"); startRecording(); }
     }
@@ -388,6 +425,7 @@ public class MapActivity extends Activity implements NavService.Listener {
     private void refresh() {
         boolean rec = recording();
         if (rec) planning = false;
+        applyFull();
         recPanel.setVisibility(rec ? android.view.View.VISIBLE : android.view.View.GONE);
         browseRow.setVisibility(planning || rec ? android.view.View.GONE : android.view.View.VISIBLE);
         planRow1.setVisibility(planning ? android.view.View.VISIBLE : android.view.View.GONE);
@@ -396,6 +434,13 @@ public class MapActivity extends Activity implements NavService.Listener {
         snapBtn.setText(PROFILE_NAMES[prefs.getInt("profile", defaultProfile())]);
         styleBtn.setText(MapStyles.NAMES[MapStyles.style(this)]);
         if (rec) {
+            uk.skoorbydna.waymark.core.Stats pst = NavService.stats;
+            pauseRec.setText(pst != null && pst.paused ? "\u25B6 Resume" : "\u23F8 Pause");
+            if (pst != null && pst.isPaused()) {
+                info.setText(pst.paused ? "\u23F8 Paused" : "\u23F8 Auto-paused");
+                info.setTextColor(0xFFFFC94D);
+                return;
+            }
             info.setText(NavService.hasFix ? "\u25CF Recording – " + uk.skoorbydna.waymark.core.Navigator.modeLabel(prefs.getString("mode", "walk"))
                     : "\u25CF Recording – waiting for GPS…");
             info.setTextColor(Ui.RED);
