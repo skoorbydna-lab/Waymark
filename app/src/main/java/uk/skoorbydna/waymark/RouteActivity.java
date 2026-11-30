@@ -59,6 +59,9 @@ public class RouteActivity extends Activity implements NavService.Listener {
     private TextView sSpeedLabel;
     private Button startBtn, modeBtn, followBtn, profileBtn;
     private ElevationView profile;
+    private Marker probe;
+    private View infoPanel, navBarView;
+    private Button hideBtn;
 
     private final android.os.Handler ticker = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable tick = new Runnable() {
@@ -116,6 +119,9 @@ public class RouteActivity extends Activity implements NavService.Listener {
         me = dot(pts.get(0), Ui.BLUE, 10);
         me.setEnabled(false);
         map.getOverlays().add(me);
+        probe = dot(pts.get(0), 0xFFFFFFFF, 7);
+        probe.setEnabled(false);
+        map.getOverlays().add(probe);
         box = BoundingBox.fromGeoPoints(pts);
         map.addOnFirstLayoutListener((v, l, t, r, bt) -> map.zoomToBoundingBox(box, false, dp(48)));
 
@@ -151,6 +157,16 @@ public class RouteActivity extends Activity implements NavService.Listener {
         FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM | Gravity.START);
         flp.setMargins(dp(12), 0, 0, dp(12));
         frame.addView(followBtn, flp);
+
+        // Hide / show everything except the map.
+        hideBtn = Ui.button(this, "\u2922", Ui.SECONDARY);
+        hideBtn.setTextSize(20);
+        hideBtn.setBackground(roundBg());
+        FrameLayout.LayoutParams hlp = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM | Gravity.END);
+        hlp.setMargins(0, 0, dp(12), dp(24));
+        frame.addView(hideBtn, hlp);
+        // Tap the turn card to hide it too (tap ◎ or ⤢ to bring it back).
+        card.setOnClickListener(v -> { cardHidden = true; card.setVisibility(View.GONE); });
         boolean land = getResources().getConfiguration().orientation
                 == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
         if (land) root.setOrientation(LinearLayout.HORIZONTAL);
@@ -209,20 +225,40 @@ public class RouteActivity extends Activity implements NavService.Listener {
             android.widget.ScrollView sv = new android.widget.ScrollView(this);
             sv.addView(sheet);
             side.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
-            side.addView(NavBar.bar(this, ""));
+            navBarView = NavBar.bar(this, "");
+            side.addView(navBarView);
             root.addView(side, new LinearLayout.LayoutParams(0, -1, 1f));
+            infoPanel = side;
             setContentView(root);
         } else {
             root.addView(sheet);
             LinearLayout page = new LinearLayout(this);
             page.setOrientation(LinearLayout.VERTICAL);
             page.addView(root, new LinearLayout.LayoutParams(-1, 0, 1));
-            page.addView(NavBar.bar(this, ""));
+            navBarView = NavBar.bar(this, "");
+            page.addView(navBarView);
+            infoPanel = sheet;
             setContentView(page);
         }
         profileBtn.setOnClickListener(v -> {
             prefs.edit().putBoolean("showProfile", !prefs.getBoolean("showProfile", false)).apply();
             showProfile();
+        hideBtn.setOnClickListener(v -> {
+            prefs.edit().putBoolean("mapOnly", !prefs.getBoolean("mapOnly", false)).apply();
+            cardHidden = false;
+            applyMapOnly();
+            onNavUpdate();
+        });
+        applyMapOnly();
+        profile.setProbeListener(d -> {
+            if (Double.isNaN(d)) { probe.setEnabled(false); map.invalidate(); return; }
+            double[] xy = route.pointAt(d);
+            GeoPoint g = toGeo(xy[0], xy[1]);
+            probe.setPosition(g);
+            probe.setEnabled(true);
+            if (!map.getBoundingBox().contains(g)) { follow = false; map.getController().animateTo(g); }
+            map.invalidate();
+        });
         });
         showProfile();
 
@@ -249,6 +285,7 @@ public class RouteActivity extends Activity implements NavService.Listener {
         followBtn.setOnClickListener(v -> {
             if (navigating()) {
                 follow = true;
+                cardHidden = false;
                 onNavUpdate();
             } else {
                 map.setMapOrientation(0);
@@ -262,6 +299,16 @@ public class RouteActivity extends Activity implements NavService.Listener {
         });
         labels();
         onNavUpdate();
+    }
+
+    private boolean cardHidden;
+
+    /** Map-only view: hides the stats panel and page bar (the turn card stays unless tapped away). */
+    private void applyMapOnly() {
+        boolean only = prefs.getBoolean("mapOnly", false);
+        infoPanel.setVisibility(only ? View.GONE : View.VISIBLE);
+        navBarView.setVisibility(only ? View.GONE : View.VISIBLE);
+        hideBtn.setText(only ? "\u2921" : "\u2922");
     }
 
     private void showProfile() {
@@ -326,7 +373,7 @@ public class RouteActivity extends Activity implements NavService.Listener {
                 return;
             }
             Navigator.State s = NavService.nav.state();
-            card.setVisibility(View.VISIBLE);
+            card.setVisibility(cardHidden ? View.GONE : View.VISIBLE);
             subtitle.setText(Navigator.modeLabel(prefs.getString("mode", "walk")) + " · navigating");
             if (!s.hasFix) {
                 arrow.setText("◌");
@@ -433,12 +480,16 @@ public class RouteActivity extends Activity implements NavService.Listener {
             ticker.post(tick);
         }
         NavService.listener = this;
+        NavService.uiVisible = true;
+        NavService.refreshRate();
         onNavUpdate();
     }
 
     @Override
     protected void onPause() {
         ticker.removeCallbacks(tick);
+        NavService.uiVisible = false;
+        NavService.refreshRate();
         if (NavService.listener == this) NavService.listener = null;
         if (map != null) map.onPause();
         super.onPause();

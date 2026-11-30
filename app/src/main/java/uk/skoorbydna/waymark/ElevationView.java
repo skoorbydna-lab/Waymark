@@ -43,6 +43,52 @@ class ElevationView extends View {
 
     boolean hasElevation() { return hasEle; }
 
+    /** Told where on the route the finger is (NaN when released). */
+    interface ProbeListener { void onProbe(double along); }
+
+    private ProbeListener probeListener;
+    private double probe = Double.NaN;
+    private final Paint tip = new Paint(Paint.ANTI_ALIAS_FLAG), tipText = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Runnable clearProbe = () -> { probe = Double.NaN; invalidate(); if (probeListener != null) probeListener.onProbe(Double.NaN); };
+
+    void setProbeListener(ProbeListener l) { probeListener = l; }
+
+    private float padL() { return Ui.dp(getContext(), 44); }
+    private float padR() { return Ui.dp(getContext(), 10); }
+
+    @Override
+    public boolean onTouchEvent(android.view.MotionEvent e) {
+        if (!hasEle) return false;
+        getParent().requestDisallowInterceptTouchEvent(true);
+        float pw = getWidth() - padL() - padR();
+        double d = Math.max(0, Math.min(1, (e.getX() - padL()) / pw)) * r.length;
+        removeCallbacks(clearProbe);
+        switch (e.getActionMasked()) {
+            case android.view.MotionEvent.ACTION_DOWN:
+            case android.view.MotionEvent.ACTION_MOVE:
+                probe = d;
+                if (probeListener != null) probeListener.onProbe(d);
+                invalidate();
+                return true;
+            case android.view.MotionEvent.ACTION_UP:
+            case android.view.MotionEvent.ACTION_CANCEL:
+                postDelayed(clearProbe, 4000); // leave the reading up for a few seconds
+                return true;
+        }
+        return true;
+    }
+
+    /** Height at distance d along the route (NaN if unknown). */
+    double heightAt(double d) {
+        int i = r.segmentAt(d);
+        float a = r.ele[i], b = r.ele[Math.min(i + 1, r.ele.length - 1)];
+        if (Float.isNaN(a)) return b;
+        if (Float.isNaN(b)) return a;
+        double seg = r.cum[i + 1] - r.cum[i];
+        double t = seg <= 0 ? 0 : (d - r.cum[i]) / seg;
+        return a + (b - a) * Math.max(0, Math.min(1, t));
+    }
+
     void setPosition(double alongMetres) {
         along = alongMetres;
         invalidate();
@@ -102,5 +148,29 @@ class ElevationView extends View {
                 c.drawCircle(x, y, Ui.dp(getContext(), 5), mark);
             }
         }
+        if (!Double.isNaN(probe)) {
+            float x = (float) (padL + probe / r.length * pw);
+            double hgt = heightAt(probe);
+            float y = (float) (padT + ph - (hgt - lo) / (hi - lo) * ph);
+            mark.setColor(Ui.TEXT);
+            c.drawLine(x, padT, x, padT + ph, mark);
+            c.drawCircle(x, y, Ui.dp(getContext(), 5), mark);
+            mark.setColor(Ui.BLUE);
+            String l1 = Units.height(hgt);
+            String l2 = Route.formatDistance(probe) + (Double.isNaN(along) ? "" :
+                    probe >= along ? " · " + Route.formatDistance(probe - along) + " ahead" : " · behind you");
+            tipText.setColor(Ui.TEXT);
+            tipText.setTextSize(Ui.dp(getContext(), 12));
+            tipText.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+            float tw = Math.max(tipText.measureText(l1), tipText.measureText(l2)) + Ui.dp(getContext(), 16);
+            float th = Ui.dp(getContext(), 38);
+            float bx = Math.max(padL, Math.min(w - padR - tw, x - tw / 2));
+            tip.setColor(0xF00F1412);
+            c.drawRoundRect(bx, padT, bx + tw, padT + th, Ui.dp(getContext(), 8), Ui.dp(getContext(), 8), tip);
+            c.drawText(l1, bx + Ui.dp(getContext(), 8), padT + Ui.dp(getContext(), 16), tipText);
+            tipText.setColor(Ui.MUTED);
+            c.drawText(l2, bx + Ui.dp(getContext(), 8), padT + Ui.dp(getContext(), 32), tipText);
+        }
+
     }
 }

@@ -44,6 +44,19 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
     static volatile Navigator nav;
     static volatile Listener listener;
     static volatile Stats stats = new Stats();
+    /** True while the route screen is on show: GPS then runs every second for smooth movement and rotation. */
+    static volatile boolean uiVisible;
+    private static volatile NavService instance;
+
+    /** Re-applies the GPS rate (called when the route screen appears or goes away). */
+    static void refreshRate() {
+        NavService s = instance;
+        if (s != null && s.flp != null && nav != null) s.request(s.rate(nav.state()));
+    }
+
+    private long rate(Navigator.State s) {
+        return uiVisible ? 1000 : Math.min(s.intervalMs, 5000);
+    }
 
     private static final String CH = "nav";
     private static final int NOTE_ID = 7;
@@ -103,7 +116,8 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
             };
         }
         interval = -1;
-        request(nav.state().intervalMs);
+        instance = this;
+        request(rate(nav.state()));
         notifyListener();
         return START_NOT_STICKY;
     }
@@ -137,7 +151,7 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
             return;
         }
         // The phone app keeps a steady rate; the watch app is the battery-optimised one.
-        request(Math.min(s.intervalMs, 5000));
+        request(rate(s));
     }
 
     private void alert(Navigator.Event e) {
@@ -218,6 +232,7 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
 
     @Override
     public void onDestroy() {
+        if (instance == this) instance = null;
         if (flp != null && cb != null) flp.removeLocationUpdates(cb);
         if (tts != null) tts.shutdown();
         running = null;
