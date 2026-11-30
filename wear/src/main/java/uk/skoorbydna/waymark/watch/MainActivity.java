@@ -121,7 +121,7 @@ public class MainActivity extends Activity implements NavService.Listener {
         for (String id : ids) {
             Route r;
             try { r = RouteFiles.load(this, id); } catch (Exception e) { continue; }
-            Button b = button(r.name + "\n" + Route.formatDistance(r.length) + " · ↑" + Math.round(r.ascent) + " m", 0xFF2E5E3A);
+            Button b = button(r.name + "\n" + Route.formatDistance(r.length) + " · ↑" + Units.height(r.ascent), 0xFF2E5E3A);
             b.setOnClickListener(v -> begin(id));
             list.addView(b);
         }
