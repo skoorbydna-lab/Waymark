@@ -72,6 +72,11 @@ public final class Route {
         return Math.max(0, ascent - climbTo[segmentAt(d)]);
     }
 
+    /** Inverse of the local grid: {lat, lon} for a point x, y metres from the start. */
+    public double[] toLatLon(double px, double py) {
+        return new double[]{lat0 + py / ky, lon0 + px / kx};
+    }
+
     public double projX(double la, double lo) { return (lo - lon0) * kx; }
     public double projY(double la, double lo) { return (la - lat0) * ky; }
 

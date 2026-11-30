@@ -30,6 +30,8 @@ public class MainActivity extends Activity implements NavService.Listener {
     private ScrollView listScreen;
     private LinearLayout list;
     private NavView navView;
+    private android.widget.FrameLayout navScreen;
+    private org.osmdroid.views.MapView navMap;
     private String pendingId;
     private float lastTouchY;
     private static String lastCrash;
@@ -37,11 +39,12 @@ public class MainActivity extends Activity implements NavService.Listener {
     /** The crown zooms the navigation view. */
     @Override
     public boolean dispatchGenericMotionEvent(android.view.MotionEvent e) {
-        if (navView != null && navView.getParent() != null && e.getAction() == android.view.MotionEvent.ACTION_SCROLL
+        if (navView != null && navScreen.getParent() != null && e.getAction() == android.view.MotionEvent.ACTION_SCROLL
                 && e.isFromSource(android.view.InputDevice.SOURCE_ROTARY_ENCODER)) {
             rotary += -e.getAxisValue(android.view.MotionEvent.AXIS_SCROLL);
             if (Math.abs(rotary) >= 1f) {
                 navView.zoomBy(rotary > 0 ? 1 : -1);
+                syncNavMap();
                 rotary = 0;
             }
             return true;
@@ -55,7 +58,7 @@ public class MainActivity extends Activity implements NavService.Listener {
     private final Runnable tick = new Runnable() {
         @Override
         public void run() {
-            if (navView.showingStats() && navView.getParent() != null) navView.invalidate();
+            if (navView.showingStats() && navScreen.getParent() != null) navView.invalidate();
             ticker.postDelayed(this, 1000);
         }
     };
@@ -79,11 +82,14 @@ public class MainActivity extends Activity implements NavService.Listener {
         listScreen.addView(list);
 
         navView = new NavView(this);
+        navScreen = new android.widget.FrameLayout(this);
+        navScreen.setBackgroundColor(Color.BLACK);
+        navScreen.addView(navView, new android.widget.FrameLayout.LayoutParams(-1, -1));
         // Tap the bottom of the screen for the map, anywhere else to change zoom.
         navView.setOnTouchListener((v, e) -> { lastTouchY = e.getY(); return false; });
         navView.setOnClickListener(v -> {
             if (lastTouchY > v.getHeight() * 0.78f) startActivity(new android.content.Intent(this, MapActivity.class));
-            else navView.toggleStats();
+            else { navView.toggleStats(); syncNavMap(); }
         });
         navView.setOnLongClickListener(v -> {
             new AlertDialog.Builder(this)
@@ -101,6 +107,10 @@ public class MainActivity extends Activity implements NavService.Listener {
         current = this;
         NavService.listener = this;
         ticker.post(tick);
+        if (navMap != null) {
+            MapStyles.apply(this, navMap);
+            navMap.onResume();
+        }
         onNavUpdate();
         if (NavService.running == null) {
             // Pick up any routes sent while the app was closed.
@@ -111,6 +121,7 @@ public class MainActivity extends Activity implements NavService.Listener {
     @Override
     protected void onPause() {
         ticker.removeCallbacks(tick);
+        if (navMap != null) navMap.onPause();
         if (NavService.listener == this) NavService.listener = null;
         if (current == this) current = null;
         super.onPause();
@@ -120,12 +131,54 @@ public class MainActivity extends Activity implements NavService.Listener {
     public void onNavUpdate() {
         runOnUiThread(() -> {
             if (NavService.nav != null) {
-                if (navView.getParent() == null) setContentView(navView);
+                if (navScreen.getParent() == null) setContentView(navScreen);
+                setupNavMap();
+                syncNavMap();
                 navView.invalidate();
             } else if (listScreen.getParent() == null || list.getChildCount() == 0) {
                 showList();
             }
         });
+    }
+
+    /** Adds or removes the map under the route view, following the "Map under route" setting. */
+    private void setupNavMap() {
+        boolean want = prefs.getBoolean("mapUnder", true);
+        if (want && navMap == null) {
+            MapSetup.init(this);
+            navMap = new org.osmdroid.views.MapView(this);
+            navMap.setTilesScaledToDpi(true);
+            navMap.setMultiTouchControls(false);
+            navMap.getZoomController().setVisibility(org.osmdroid.views.CustomZoomButtonsController.Visibility.NEVER);
+            navMap.setOnTouchListener((v, e) -> true); // touches go to the route view on top
+            MapStyles.apply(this, navMap);
+            navScreen.addView(navMap, 0, new android.widget.FrameLayout.LayoutParams(-1, -1));
+            navMap.onResume();
+        } else if (!want && navMap != null) {
+            navMap.onPause();
+            navScreen.removeView(navMap);
+            navMap.onDetach();
+            navMap = null;
+        }
+        navView.setMapMode(navMap != null);
+    }
+
+    /** Moves, turns and zooms the map so it lines up exactly with the route drawn on top. */
+    private void syncNavMap() {
+        uk.skoorbydna.waymark.core.Navigator n = NavService.nav;
+        if (navMap == null || n == null) return;
+        uk.skoorbydna.waymark.core.Navigator.State s = n.state();
+        navMap.setVisibility(navView.showingRoute() && s.hasFix ? android.view.View.VISIBLE : android.view.View.INVISIBLE);
+        if (!s.hasFix) return;
+        double[] ll = n.route.toLatLon(s.x, s.y);
+        int w = navScreen.getWidth() > 0 ? navScreen.getWidth() : getResources().getDisplayMetrics().widthPixels;
+        // NavView: radius metres = 0.45 * width pixels. Map: metres per pixel = 40075016·cos(lat) / (tile px · 2^zoom).
+        double mpp = navView.radiusMetres() / (w * 0.45);
+        double tilePx = org.osmdroid.util.TileSystem.getTileSize();
+        double z = Math.log(40075016.686 * Math.cos(Math.toRadians(ll[0])) / (tilePx * mpp)) / Math.log(2);
+        navMap.getController().setZoom(Math.max(3, Math.min(20, z)));
+        navMap.setMapOrientation((float) -navView.viewHeading());
+        navMap.getController().setCenter(new org.osmdroid.util.GeoPoint(ll[0], ll[1]));
     }
 
     private void showList() {
@@ -170,9 +223,11 @@ public class MainActivity extends Activity implements NavService.Listener {
         Button saver = button("", 0xFF1A211D);
         Button turns = button("", 0xFF1A211D);
         Button units = button("", 0xFF1A211D);
+        Button mapUnder = button("", 0xFF1A211D);
         Runnable label = () -> {
             mode.setText("Activity: " + Navigator.modeLabel(prefs.getString("mode", "walk")));
             units.setText("Units: " + (prefs.getBoolean("imperial", false) ? "Miles" : "Km"));
+            mapUnder.setText("Map under route: " + (prefs.getBoolean("mapUnder", true) ? "On" : "Off"));
             saver.setText("Battery saver: " + (prefs.getBoolean("saver", true) ? "On" : "Off"));
             turns.setText("Turn buzzes: " + (prefs.getBoolean("turns", true) ? "On" : "Off"));
         };
@@ -190,6 +245,8 @@ public class MainActivity extends Activity implements NavService.Listener {
         label.run();
         list.addView(mode);
         list.addView(units);
+        mapUnder.setOnClickListener(v -> { prefs.edit().putBoolean("mapUnder", !prefs.getBoolean("mapUnder", true)).apply(); label.run(); });
+        list.addView(mapUnder);
         list.addView(saver);
         list.addView(turns);
 

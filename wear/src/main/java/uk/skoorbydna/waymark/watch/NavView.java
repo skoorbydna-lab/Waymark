@@ -23,6 +23,31 @@ public class NavView extends View {
 
     private static final int[] RADII = {150, 300, 600, 1200};
     private int zoom = 1;
+    private boolean mapMode;
+    private final Paint band = new Paint();
+
+    /** With a map drawn underneath: transparent background, darker bands behind the text. */
+    public void setMapMode(boolean on) {
+        mapMode = on;
+        setBackgroundColor(on ? Color.TRANSPARENT : Color.BLACK);
+        invalidate();
+    }
+
+    /** Metres from the centre to the edge of the route circle at the current zoom. */
+    public double radiusMetres() { return RADII[zoom]; }
+
+    /** Where the user's arrow sits, as a fraction of the height. */
+    public float centreY() { return mapMode ? 0.5f : 0.6f; }
+
+    /** Direction the view is turned to (degrees), or 0 for north up. */
+    public double viewHeading() {
+        Navigator n = NavService.nav;
+        if (n == null) return 0;
+        Stats st0 = NavService.stats;
+        double hdg = st0 != null && !Double.isNaN(st0.heading) ? st0.heading : n.state().heading;
+        boolean rotate = getContext().getSharedPreferences("waymark", Context.MODE_PRIVATE).getBoolean("rotate", true);
+        return Double.isNaN(hdg) || !rotate ? 0 : hdg;
+    }
 
     private final Paint ahead = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint done = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -34,6 +59,7 @@ public class NavView extends View {
     private final Path path = new Path();
     private final Path tri = new Path();
     private final Path path2 = new Path();
+    private final Paint casing = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     /** Adds one route segment to the path if any of it can be on screen. */
     private static void segment(Path p, double ax, double ay, double bx, double by, Navigator.State s,
@@ -82,6 +108,8 @@ public class NavView extends View {
     }
 
     public boolean showingStats() { return page == 1; }
+
+    public boolean showingRoute() { return page == 0; }
 
     /** Tap: route → stats → height profile → route. */
     public void toggleStats() {
@@ -209,6 +237,7 @@ public class NavView extends View {
         }
         Navigator.State s = n.state();
         Route r = n.route;
+        if (mapMode && page != 0) c.drawColor(Color.BLACK); // data pages stay plain
         if (page == 1) {
             drawStats(c, n, s, w, h);
             return;
@@ -224,13 +253,10 @@ public class NavView extends View {
             return;
         }
 
-        float cx = w / 2f, cy = h * 0.60f;
+        float cx = w / 2f, cy = h * centreY();
         double radius = RADII[zoom];
         double scale = (w * 0.45) / radius;
-        Stats st0 = NavService.stats;
-        double hdg = st0 != null && !Double.isNaN(st0.heading) ? st0.heading : s.heading;
-        boolean rotate = getContext().getSharedPreferences("waymark", Context.MODE_PRIVATE).getBoolean("rotate", true);
-        double hd = Double.isNaN(hdg) || !rotate ? 0 : Math.toRadians(hdg);
+        double hd = Math.toRadians(viewHeading());
         double cos = Math.cos(hd), sin = Math.sin(hd);
         double lim = radius * 2.2;
 
@@ -248,6 +274,13 @@ public class NavView extends View {
                 segment(path, r.x[i], r.y[i], here[0], here[1], s, cx, cy, cos, sin, scale, lim);
                 segment(path2, here[0], here[1], r.x[i + 1], r.y[i + 1], s, cx, cy, cos, sin, scale, lim);
             }
+        }
+        if (mapMode) {
+            // A dark edge under the orange line so it stands out on the map.
+            casing.set(ahead);
+            casing.setColor(0xCC000000);
+            casing.setStrokeWidth(ahead.getStrokeWidth() * 1.8f);
+            c.drawPath(path2, casing);
         }
         c.drawPath(path, done);
         c.drawPath(path2, ahead);
@@ -280,6 +313,11 @@ public class NavView extends View {
         tri.close();
         c.drawPath(tri, me);
 
+        if (mapMode) {
+            band.setColor(0xB0000000);
+            c.drawRect(0, 0, w, h * 0.31f, band);
+            c.drawRect(0, h * 0.8f, w, h, band);
+        }
         // Text.
         String top, sub;
         if (s.arrived) {
