@@ -62,6 +62,7 @@ public class RouteActivity extends Activity implements NavService.Listener {
     private Marker probe;
     private View infoPanel, navBarView;
     private Button hideBtn;
+    private CompassButton compass;
 
     private final android.os.Handler ticker = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable tick = new Runnable() {
@@ -165,6 +166,18 @@ public class RouteActivity extends Activity implements NavService.Listener {
         FrameLayout.LayoutParams hlp = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM | Gravity.END);
         hlp.setMargins(0, 0, dp(12), dp(24));
         frame.addView(hideBtn, hlp);
+
+        compass = new CompassButton(this, map, new CompassButton.Host() {
+            public boolean headingUp() { return prefs.getBoolean("rotate", true); }
+            public void setHeadingUp(boolean on) {
+                prefs.edit().putBoolean("rotate", on).apply();
+                SettingsActivity.pushToWatch(RouteActivity.this);
+                onNavUpdate();
+            }
+        });
+        FrameLayout.LayoutParams cplp = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM | Gravity.END);
+        cplp.setMargins(0, 0, dp(12), dp(84));
+        frame.addView(compass, cplp);
         // Tap the turn card to hide it too (tap ◎ or ⤢ to bring it back).
         card.setOnClickListener(v -> { cardHidden = true; card.setVisibility(View.GONE); });
         boolean land = getResources().getConfiguration().orientation
@@ -413,13 +426,14 @@ public class RouteActivity extends Activity implements NavService.Listener {
                 map.getController().animateTo(gp);
                 Stats st = NavService.stats;
                 double hd = st != null && !Double.isNaN(st.heading) ? st.heading : s.heading;
-                if (prefs.getBoolean("rotate", true) && !Double.isNaN(hd)) {
+                if (compass.autoRotate() && !Double.isNaN(hd)) {
                     float target = (float) -hd;
                     float diff = Math.abs(((target - map.getMapOrientation()) % 360 + 540) % 360 - 180);
                     if (diff > 8) map.setMapOrientation(target);
                 }
             }
             map.invalidate();
+            compass.invalidate();
             updateStats();
         });
     }

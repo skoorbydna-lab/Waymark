@@ -91,10 +91,10 @@ public class MapActivity extends Activity {
             lastFix = new GeoPoint(l.getLatitude(), l.getLongitude());
             me.setPosition(lastFix);
             me.setEnabled(true);
-            if (!planning && prefs.getBoolean("rotate", true) && l.hasBearing() && l.hasSpeed() && l.getSpeed() > 0.8f) {
+            if (!planning && compass.autoRotate() && l.hasBearing() && l.hasSpeed() && l.getSpeed() > 0.8f) {
                 float target = -l.getBearing();
                 float diff = Math.abs(((target - map.getMapOrientation()) % 360 + 540) % 360 - 180);
-                if (diff > 8) map.setMapOrientation(target);
+                if (diff > 8) { map.setMapOrientation(target); compass.invalidate(); }
             }
             if (!centred) {
                 centred = true;
@@ -127,6 +127,16 @@ public class MapActivity extends Activity {
         attrib.setBackgroundColor(0xAA0F1412);
         attrib.setPadding(dp(4), dp(1), dp(4), dp(1));
         frame.addView(attrib, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END));
+        compass = new CompassButton(this, map, new CompassButton.Host() {
+            public boolean headingUp() { return prefs.getBoolean("rotate", true); }
+            public void setHeadingUp(boolean on) {
+                prefs.edit().putBoolean("rotate", on).apply();
+                SettingsActivity.pushToWatch(MapActivity.this);
+            }
+        });
+        FrameLayout.LayoutParams cplp = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.END);
+        cplp.setMargins(0, dp(12), dp(12), 0);
+        frame.addView(compass, cplp);
         boolean land = getResources().getConfiguration().orientation
                 == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
         LinearLayout body = new LinearLayout(this);
@@ -252,6 +262,7 @@ public class MapActivity extends Activity {
     }
 
     private int navBarIndex;
+    private CompassButton compass;
 
     @Override
     protected void onNewIntent(Intent intent) {
