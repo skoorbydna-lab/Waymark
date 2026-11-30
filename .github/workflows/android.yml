@@ -1,0 +1,50 @@
+name: Build Android apps
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Build APKs
+        run: |
+          set -o pipefail
+          gradle assembleRelease --stacktrace --no-daemon 2>&1 | tee build.log
+
+      - name: Publish APKs to the "latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk Waymark.apk
+          cp wear/build/outputs/apk/release/wear-release.apk Waymark-Watch.apk
+          gh release delete build-failed -y --cleanup-tag || true
+          gh release delete latest -y --cleanup-tag || true
+          gh release create latest Waymark.apk Waymark-Watch.apk --target "$GITHUB_SHA" \
+            --title "Waymark (build ${GITHUB_RUN_NUMBER})" \
+            --notes "Waymark.apk is the phone app (open it on your phone to install or update). Waymark-Watch.apk is the Pixel Watch app (install with Wear Installer 2 or adb). Built from ${GITHUB_SHA::7}."
+
+      - name: Report a failed build
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          { echo "Build ${GITHUB_RUN_NUMBER} failed at ${GITHUB_SHA::7}"; echo '```'; grep -E "error:|e: |FAILURE|What went wrong" -A3 build.log | head -c 60000 || true; echo; tail -c 30000 build.log 2>/dev/null || echo "no log"; echo '```'; } > notes.md
+          gh release delete build-failed -y --cleanup-tag || true
+          gh release create build-failed --prerelease --target "$GITHUB_SHA" --title "Build failed" --notes-file notes.md

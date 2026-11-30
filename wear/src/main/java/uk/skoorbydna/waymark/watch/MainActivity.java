@@ -1,0 +1,197 @@
+package uk.skoorbydna.waymark.watch;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import uk.skoorbydna.waymark.core.Route;
+
+public class MainActivity extends Activity implements NavService.Listener {
+
+    private static volatile MainActivity current;
+
+    private SharedPreferences prefs;
+    private ScrollView listScreen;
+    private LinearLayout list;
+    private NavView navView;
+    private String pendingId;
+
+    static void routesChanged() {
+        MainActivity a = current;
+        if (a != null) a.runOnUiThread(a::showList);
+    }
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        prefs = getSharedPreferences("waymark", MODE_PRIVATE);
+
+        int side = (int) (getResources().getDisplayMetrics().widthPixels * 0.12);
+        listScreen = new ScrollView(this);
+        listScreen.setBackgroundColor(Color.BLACK);
+        list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(side, dp(28), side, dp(40));
+        listScreen.addView(list);
+
+        navView = new NavView(this);
+        navView.setOnClickListener(v -> navView.cycleZoom());
+        navView.setOnLongClickListener(v -> {
+            new AlertDialog.Builder(this)
+                    .setMessage("Stop navigation?")
+                    .setPositiveButton("Stop", (d, w) -> NavService.stop(this))
+                    .setNegativeButton("Cancel", null)
+                    .show();
+            return true;
+        });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        current = this;
+        NavService.listener = this;
+        onNavUpdate();
+        if (NavService.running == null) {
+            // Pick up any routes sent while the app was closed.
+            new Thread(() -> { if (RouteFiles.syncAll(this)) routesChanged(); }).start();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        if (NavService.listener == this) NavService.listener = null;
+        if (current == this) current = null;
+        super.onPause();
+    }
+
+    @Override
+    public void onNavUpdate() {
+        runOnUiThread(() -> {
+            if (NavService.nav != null) {
+                if (navView.getParent() == null) setContentView(navView);
+                navView.invalidate();
+            } else if (listScreen.getParent() == null || list.getChildCount() == 0) {
+                showList();
+            }
+        });
+    }
+
+    private void showList() {
+        if (NavService.nav != null) return;
+        list.removeAllViews();
+
+        TextView title = text("Waymark", 18, Color.WHITE);
+        title.setGravity(Gravity.CENTER);
+        list.addView(title);
+
+        List<String> ids = RouteFiles.ids(this);
+        if (ids.isEmpty()) {
+            TextView t = text("No routes yet.\nOn your phone, open a route and tap “Send to watch”.", 13, 0xFFBBBBBB);
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(0, dp(10), 0, dp(10));
+            list.addView(t);
+        }
+        for (String id : ids) {
+            Route r;
+            try { r = RouteFiles.load(this, id); } catch (Exception e) { continue; }
+            Button b = button(r.name + "\n" + Route.formatDistance(r.length) + " · ↑" + Math.round(r.ascent) + " m", 0xFF2E5E3A);
+            b.setOnClickListener(v -> begin(id));
+            list.addView(b);
+        }
+
+        Button mode = button("", 0xFF333333);
+        Button saver = button("", 0xFF333333);
+        Button turns = button("", 0xFF333333);
+        Runnable label = () -> {
+            mode.setText("Activity: " + ("run".equals(prefs.getString("mode", "walk")) ? "Run" : "Walk"));
+            saver.setText("Battery saver: " + (prefs.getBoolean("saver", true) ? "On" : "Off"));
+            turns.setText("Turn buzzes: " + (prefs.getBoolean("turns", true) ? "On" : "Off"));
+        };
+        mode.setOnClickListener(v -> {
+            prefs.edit().putString("mode", "run".equals(prefs.getString("mode", "walk")) ? "walk" : "run").apply();
+            label.run();
+        });
+        saver.setOnClickListener(v -> { prefs.edit().putBoolean("saver", !prefs.getBoolean("saver", true)).apply(); label.run(); });
+        turns.setOnClickListener(v -> { prefs.edit().putBoolean("turns", !prefs.getBoolean("turns", true)).apply(); label.run(); });
+        label.run();
+        list.addView(mode);
+        list.addView(saver);
+        list.addView(turns);
+
+        TextView help = text("Buzzes: 2 = left, 3 = right, 4 = turn around, long = off route, 1 = back on route.\nTap the map to zoom, long-press to stop.", 11, 0xFF999999);
+        help.setGravity(Gravity.CENTER);
+        help.setPadding(0, dp(8), 0, 0);
+        list.addView(help);
+
+        if (listScreen.getParent() == null) setContentView(listScreen);
+        listScreen.requestFocus(); // lets the crown scroll the list
+    }
+
+    private void begin(String id) {
+        if (!granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            pendingId = id;
+            List<String> ps = new ArrayList<>();
+            ps.add(Manifest.permission.ACCESS_FINE_LOCATION);
+            ps.add(Manifest.permission.ACCESS_COARSE_LOCATION);
+            if (Build.VERSION.SDK_INT >= 33) ps.add(Manifest.permission.POST_NOTIFICATIONS);
+            requestPermissions(ps.toArray(new String[0]), 1);
+            return;
+        }
+        NavService.start(this, id);
+        listScreen.postDelayed(this::onNavUpdate, 300);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(req, perms, res);
+        if (granted(Manifest.permission.ACCESS_FINE_LOCATION) && pendingId != null) begin(pendingId);
+        else Toast.makeText(this, "Location is needed", Toast.LENGTH_LONG).show();
+        pendingId = null;
+    }
+
+    private boolean granted(String p) {
+        return checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private TextView text(String s, int sp, int color) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(sp);
+        t.setTextColor(color);
+        return t;
+    }
+
+    private Button button(String s, int bg) {
+        Button b = new Button(this);
+        b.setText(s);
+        b.setAllCaps(false);
+        b.setTextSize(13);
+        b.setTextColor(Color.WHITE);
+        android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+        d.setColor(bg);
+        d.setCornerRadius(dp(22));
+        b.setBackground(d);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(6);
+        b.setLayoutParams(lp);
+        b.setPadding(dp(10), dp(8), dp(10), dp(8));
+        return b;
+    }
+
+    private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+}

@@ -1,0 +1,51 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'uk.skoorbydna.waymark'
+    compileSdk 35
+
+    defaultConfig {
+        // Phone and watch share the same id and key so they can talk to each other.
+        applicationId 'uk.skoorbydna.waymark'
+        minSdk 26
+        targetSdk 34
+        versionCode (System.getenv('GITHUB_RUN_NUMBER') ? System.getenv('GITHUB_RUN_NUMBER').toInteger() : 1)
+        versionName '1.' + (System.getenv('GITHUB_RUN_NUMBER') ?: '0')
+    }
+
+    signingConfigs {
+        release {
+            storeFile rootProject.file('app/waymark.jks')
+            storePassword 'waymark'
+            keyAlias 'waymark'
+            keyPassword 'waymark'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation project(':core')
+    implementation 'androidx.core:core:1.13.1'
+    implementation 'com.google.android.gms:play-services-location:21.3.0'
+    implementation 'com.google.android.gms:play-services-wearable:18.2.0'
+    implementation 'org.osmdroid:osmdroid-android:6.1.20'
+}
