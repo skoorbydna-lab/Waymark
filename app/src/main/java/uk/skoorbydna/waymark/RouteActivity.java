@@ -221,7 +221,7 @@ public class RouteActivity extends Activity implements NavService.Listener {
             setContentView(page);
         }
         profileBtn.setOnClickListener(v -> {
-            prefs.edit().putBoolean("profile", !prefs.getBoolean("profile", false)).apply();
+            prefs.edit().putBoolean("showProfile", !prefs.getBoolean("showProfile", false)).apply();
             showProfile();
         });
         showProfile();
@@ -265,7 +265,7 @@ public class RouteActivity extends Activity implements NavService.Listener {
     }
 
     private void showProfile() {
-        boolean on = prefs.getBoolean("profile", false);
+        boolean on = prefs.getBoolean("showProfile", false);
         profile.setVisibility(on ? View.VISIBLE : View.GONE);
         profileBtn.setTextColor(on ? Ui.ACCENT : Ui.TEXT);
     }

@@ -32,6 +32,7 @@ public class MainActivity extends Activity implements NavService.Listener {
     private NavView navView;
     private String pendingId;
     private float lastTouchY;
+    private static String lastCrash;
 
     /** The crown zooms the navigation view. */
     @Override
@@ -134,6 +135,16 @@ public class MainActivity extends Activity implements NavService.Listener {
         TextView title = text("Waymark", 18, 0xFFFF9A3C);
         title.setGravity(Gravity.CENTER);
         list.addView(title);
+        if (lastCrash == null) lastCrash = WaymarkApp.takeCrash(this);
+        if (lastCrash != null) {
+            // Show the first lines of the last crash so it can be read out / photographed.
+            String[] lines = lastCrash.split("\n");
+            StringBuilder sb = new StringBuilder("Crashed last time:\n");
+            for (int i = 0; i < Math.min(6, lines.length); i++) sb.append(lines[i].trim()).append('\n');
+            TextView ct = text(sb.toString(), 10, 0xFFFF8A80);
+            ct.setOnClickListener(v -> { lastCrash = null; showList(); });
+            list.addView(ct);
+        }
 
         Button mapBtn = button("\u25CE  Map", 0xFFFF9A3C);
         mapBtn.setTextColor(0xFF1A1206);

@@ -62,6 +62,20 @@ public class MainActivity extends Activity {
         page.addView(NavBar.bar(this, NavBar.ROUTES));
         setContentView(page);
         handleIntent(getIntent());
+
+        String crash = WaymarkApp.takeCrash(this);
+        if (crash != null) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Waymark crashed last time")
+                    .setMessage("Copy the details and paste them to Claude so it can be fixed.")
+                    .setPositiveButton("Copy details", (d, w) -> {
+                        android.content.ClipboardManager cm = getSystemService(android.content.ClipboardManager.class);
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("Waymark crash", crash));
+                        Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show();
+                    })
+                    .setNegativeButton("Close", null)
+                    .show();
+        }
     }
 
     @Override
