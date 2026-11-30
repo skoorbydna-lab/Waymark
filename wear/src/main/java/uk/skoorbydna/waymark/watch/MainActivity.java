@@ -114,10 +114,7 @@ public class MainActivity extends Activity implements NavService.Listener {
         current = this;
         NavService.listener = this;
         ticker.post(tick);
-        if (navMap != null) {
-            MapStyles.apply(this, navMap);
-            navMap.onResume();
-        }
+        // The map under the route is rebuilt fresh each time the screen wakes (see onPause).
         onNavUpdate();
         if (NavService.running == null) {
             // Pick up any routes sent while the app was closed.
@@ -128,7 +125,10 @@ public class MainActivity extends Activity implements NavService.Listener {
     @Override
     protected void onPause() {
         ticker.removeCallbacks(tick);
-        if (navMap != null) navMap.onPause();
+        // When the watch dims (screensaver) or you leave the app, throw the map away completely. Keeping a
+        // paused map and resuming it left it blank after the screen woke; a fresh one draws reliably
+        // (tiles come straight back from the watch's own cache).
+        dropNavMap();
         if (NavService.listener == this) NavService.listener = null;
         if (current == this) current = null;
         super.onPause();
@@ -172,6 +172,25 @@ public class MainActivity extends Activity implements NavService.Listener {
         navView.setMapMode(navMap != null);
     }
 
+    /** Also rebuild when the screen wakes without the app being paused (watch-dependent). */
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && NavService.active && !inMenu) {
+            dropNavMap();
+            onNavUpdate();
+        }
+    }
+
+    private void dropNavMap() {
+        if (navMap == null) return;
+        navMap.onPause();
+        navScreen.removeView(navMap);
+        navMap.onDetach();
+        navMap = null;
+        navView.setMapMode(false);
+    }
+
     /** Moves, turns and zooms the map so it lines up exactly with the route drawn on top. */
     private void syncNavMap() {
         if (navMap == null || !NavService.active) return;
@@ -187,6 +206,7 @@ public class MainActivity extends Activity implements NavService.Listener {
         navMap.getController().setZoom(Math.max(3, Math.min(21, z)));
         navMap.setMapOrientation((float) -navView.viewHeading());
         navMap.getController().setCenter(new org.osmdroid.util.GeoPoint(ll[0], ll[1]));
+        navMap.invalidate();
     }
 
     private void showList() {
