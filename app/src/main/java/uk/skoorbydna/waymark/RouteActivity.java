@@ -243,6 +243,8 @@ public class RouteActivity extends Activity implements NavService.Listener {
         profileBtn.setOnClickListener(v -> {
             prefs.edit().putBoolean("showProfile", !prefs.getBoolean("showProfile", false)).apply();
             showProfile();
+        });
+        showProfile();
         hideBtn.setOnClickListener(v -> {
             prefs.edit().putBoolean("mapOnly", !prefs.getBoolean("mapOnly", false)).apply();
             cardHidden = false;
@@ -259,8 +261,6 @@ public class RouteActivity extends Activity implements NavService.Listener {
             if (!map.getBoundingBox().contains(g)) { follow = false; map.getController().animateTo(g); }
             map.invalidate();
         });
-        });
-        showProfile();
 
         startBtn.setOnClickListener(v -> {
             if (id.equals(NavService.running)) {
