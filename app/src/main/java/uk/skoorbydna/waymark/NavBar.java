@@ -2,8 +2,7 @@ package uk.skoorbydna.waymark;
 
 import android.app.Activity;
 import android.content.Intent;
-import android.graphics.Typeface;
-import android.widget.Button;
+import android.widget.TextView;
 import android.widget.LinearLayout;
 
 /** The bar of page buttons shown at the bottom of every screen. */
@@ -12,16 +11,26 @@ final class NavBar {
 
     static LinearLayout bar(Activity a, String current) {
         LinearLayout row = new LinearLayout(a);
-        row.setBackgroundColor(0xFF2E5E3A);
-        for (String page : new String[]{ROUTES, MAP, PLAN, SETTINGS}) {
-            Button b = new Button(a);
-            b.setText(page);
-            b.setAllCaps(false);
-            b.setBackgroundColor(page.equals(current) ? 0xFF1E4228 : 0xFF2E5E3A);
-            b.setTextColor(page.equals(current) ? 0xFFFFB74D : 0xFFFFFFFF);
-            b.setTypeface(page.equals(current) ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            b.setOnClickListener(v -> go(a, page));
-            row.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
+        row.setBackgroundColor(Ui.SURFACE);
+        String[] icons = {"\u2630", "\u25CE", "\u270E", "\u2699"}; // ☰ ◎ ✎ ⚙
+        String[] pages = {ROUTES, MAP, PLAN, SETTINGS};
+        for (int i = 0; i < pages.length; i++) {
+            String page = pages[i];
+            boolean on = page.equals(current);
+            LinearLayout tab = new LinearLayout(a);
+            tab.setOrientation(LinearLayout.VERTICAL);
+            tab.setGravity(android.view.Gravity.CENTER);
+            tab.setPadding(0, Ui.dp(a, 8), 0, Ui.dp(a, 8));
+            TextView ic = Ui.text(a, icons[i], 18, on ? Ui.ACCENT : Ui.MUTED, false);
+            ic.setGravity(android.view.Gravity.CENTER);
+            TextView lb = Ui.text(a, page, 11, on ? Ui.ACCENT : Ui.MUTED, on);
+            lb.setGravity(android.view.Gravity.CENTER);
+            tab.addView(ic);
+            tab.addView(lb);
+            tab.setBackground(new android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(0x22FFFFFF), null, null));
+            tab.setOnClickListener(v -> go(a, page));
+            row.addView(tab, new LinearLayout.LayoutParams(0, -2, 1));
         }
         return row;
     }

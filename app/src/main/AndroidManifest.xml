@@ -20,7 +20,7 @@
         android:name=".WaymarkApp"
         android:label="Waymark"
         android:icon="@drawable/ic_launcher"
-        android:theme="@android:style/Theme.DeviceDefault.Light"
+        android:theme="@style/Waymark"
         android:allowBackup="true">
 
         <activity

@@ -32,6 +32,7 @@ import java.util.List;
 
 import uk.skoorbydna.waymark.core.Navigator;
 import uk.skoorbydna.waymark.core.Route;
+import uk.skoorbydna.waymark.core.Stats;
 
 /**
  * Battery-light navigation on the watch:
@@ -47,6 +48,7 @@ public class NavService extends Service {
     static volatile Navigator nav;
     static volatile Listener listener;
     static volatile long currentInterval;
+    static volatile Stats stats = new Stats();
 
     private static final String CH = "nav";
     private static final int NOTE_ID = 7;
@@ -84,6 +86,7 @@ public class NavService extends Service {
         Navigator.Mode mode = Navigator.parseMode(p.getString("mode", "walk"));
         nav = new Navigator(r, mode, p.getBoolean("saver", true), p.getBoolean("turns", true));
         running = id;
+        stats = new Stats();
 
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm.getNotificationChannel(CH) == null) {
@@ -148,6 +151,9 @@ public class NavService extends Service {
         if (n == null) return;
         // Ignore wild fixes (e.g. first fix before GPS has settled).
         if (l.hasAccuracy() && l.getAccuracy() > 100) return;
+        stats.add(l.getLatitude(), l.getLongitude(), l.getTime(),
+                l.hasSpeed() ? l.getSpeed() : Float.NaN, l.hasBearing() ? l.getBearing() : Float.NaN,
+                l.hasAccuracy() ? l.getAccuracy() : Float.NaN);
         List<Navigator.Event> evs = new ArrayList<>();
         Navigator.State s = n.update(l.getLatitude(), l.getLongitude(),
                 l.hasAccuracy() ? l.getAccuracy() : Float.NaN, l.getTime(), evs);

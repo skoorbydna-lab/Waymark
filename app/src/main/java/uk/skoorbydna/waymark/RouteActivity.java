@@ -6,11 +6,11 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Paint;
-import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.FrameLayout;
@@ -24,24 +24,49 @@ import org.osmdroid.views.MapView;
 import org.osmdroid.views.overlay.Marker;
 import org.osmdroid.views.overlay.Polyline;
 
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 
 import uk.skoorbydna.waymark.core.Navigator;
 import uk.skoorbydna.waymark.core.Route;
+import uk.skoorbydna.waymark.core.Stats;
 import uk.skoorbydna.waymark.core.Turn;
 import uk.skoorbydna.waymark.core.Units;
 
+/** A route: overview before you start, then turn-by-turn with live stats. */
 public class RouteActivity extends Activity implements NavService.Listener {
 
     private String id;
     private Route route;
     private MapView map;
     private Marker me;
-    private TextView big, small;
-    private Button startBtn, modeBtn, voiceBtn, followBtn, styleBtn;
-    private boolean follow = true;
+    private TextView attrib;
+    private BoundingBox box;
     private SharedPreferences prefs;
+    private boolean follow = true;
+
+    // Instruction card (top of map).
+    private LinearLayout card;
+    private TextView arrow, cardMain, cardSub;
+
+    // Bottom sheet.
+    private TextView title, subtitle;
+    private LinearLayout overview, live;
+    private TextView sTime, sDist, sSpeed, sLeft, sEta, sClimb, oDist, oUp, oDown;
+    private TextView sSpeedLabel;
+    private Button startBtn, modeBtn, followBtn;
+
+    private final android.os.Handler ticker = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable tick = new Runnable() {
+        @Override
+        public void run() {
+            updateStats();
+            ticker.postDelayed(this, 1000);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle b) {
@@ -55,88 +80,131 @@ public class RouteActivity extends Activity implements NavService.Listener {
             finish();
             return;
         }
-        setTitle(route.name);
-
         MapSetup.init(this);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Ui.BG);
 
-        FrameLayout mapFrame = new FrameLayout(this);
+        // ---- Map with the instruction card floating on top.
+        FrameLayout frame = new FrameLayout(this);
         map = new MapView(this);
         map.setMultiTouchControls(true);
         map.setTilesScaledToDpi(true);
-        mapFrame.addView(map, new FrameLayout.LayoutParams(-1, -1));
+        map.getZoomController().setVisibility(org.osmdroid.views.CustomZoomButtonsController.Visibility.NEVER);
+        frame.addView(map, new FrameLayout.LayoutParams(-1, -1));
 
-        TextView attrib = new TextView(this);
-        attrib.setText(MapStyles.attribution(this));
-        attrib.setTextSize(10);
-        attrib.setTextColor(0xFF333333);
-        attrib.setBackgroundColor(0xAAFFFFFF);
-        attrib.setPadding(dp(4), dp(1), dp(4), dp(1));
-        FrameLayout.LayoutParams alp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
-        mapFrame.addView(attrib, alp);
-        root.addView(mapFrame, new LinearLayout.LayoutParams(-1, 0, 1));
-
-        // Route line.
         List<GeoPoint> pts = new ArrayList<>();
         for (int i = 0; i < route.lat.length; i++) pts.add(new GeoPoint(route.lat[i], route.lon[i]));
+        Polyline casing = new Polyline(map);
+        casing.setPoints(pts);
+        casing.getOutlinePaint().setColor(0xCC1A1206);
+        casing.getOutlinePaint().setStrokeWidth(dp(8));
+        casing.getOutlinePaint().setStrokeCap(Paint.Cap.ROUND);
+        casing.setInfoWindow(null);
+        map.getOverlays().add(casing);
         Polyline line = new Polyline(map);
         line.setPoints(pts);
-        Paint p = line.getOutlinePaint();
-        p.setColor(0xDDE65100);
-        p.setStrokeWidth(dp(5));
-        p.setStrokeCap(Paint.Cap.ROUND);
+        line.getOutlinePaint().setColor(Ui.ACCENT);
+        line.getOutlinePaint().setStrokeWidth(dp(5));
+        line.getOutlinePaint().setStrokeCap(Paint.Cap.ROUND);
         line.setInfoWindow(null);
         map.getOverlays().add(line);
-
-        Marker start = dot(new GeoPoint(route.lat[0], route.lon[0]), 0xFF2E7D32, 10);
-        Marker end = dot(new GeoPoint(route.lat[route.lat.length - 1], route.lon[route.lon.length - 1]), 0xFFC62828, 10);
-        map.getOverlays().add(start);
-        map.getOverlays().add(end);
-        me = dot(new GeoPoint(route.lat[0], route.lon[0]), 0xFF1565C0, 9);
+        map.getOverlays().add(dot(pts.get(0), Ui.GREEN, 8));
+        map.getOverlays().add(dot(pts.get(pts.size() - 1), Ui.RED, 8));
+        me = dot(pts.get(0), Ui.BLUE, 10);
         me.setEnabled(false);
         map.getOverlays().add(me);
+        box = BoundingBox.fromGeoPoints(pts);
+        map.addOnFirstLayoutListener((v, l, t, r, bt) -> map.zoomToBoundingBox(box, false, dp(48)));
 
-        final BoundingBox box = BoundingBox.fromGeoPoints(pts);
-        map.addOnFirstLayoutListener((v, l, t, r, bt) -> map.zoomToBoundingBox(box, false, dp(40)));
+        card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setBackground(Ui.rounded(this, 0xF01A211D, 18));
+        card.setPadding(dp(14), dp(12), dp(16), dp(12));
+        card.setElevation(dp(6));
+        arrow = Ui.text(this, "↑", 38, Ui.ACCENT, true);
+        arrow.setGravity(Gravity.CENTER);
+        card.addView(arrow, new LinearLayout.LayoutParams(dp(56), -2));
+        LinearLayout ct = new LinearLayout(this);
+        ct.setOrientation(LinearLayout.VERTICAL);
+        cardMain = Ui.text(this, "", 26, Ui.TEXT, true);
+        cardSub = Ui.text(this, "", 14, Ui.MUTED, false);
+        ct.addView(cardMain);
+        ct.addView(cardSub);
+        card.addView(ct, new LinearLayout.LayoutParams(0, -2, 1));
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
+        clp.setMargins(dp(12), dp(12), dp(12), 0);
+        frame.addView(card, clp);
 
-        // Status panel.
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(12), dp(8), dp(12), dp(8));
-        big = new TextView(this);
-        big.setTextSize(22);
-        big.setTypeface(Typeface.DEFAULT_BOLD);
-        big.setTextColor(0xFF1B2A1B);
-        small = new TextView(this);
-        small.setTextSize(14);
-        small.setTextColor(0xFF555555);
-        panel.addView(big);
-        panel.addView(small);
+        attrib = Ui.text(this, "", 10, Ui.MUTED, false);
+        attrib.setBackgroundColor(0xAA0F1412);
+        attrib.setPadding(dp(4), dp(1), dp(4), dp(1));
+        frame.addView(attrib, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END));
 
-        LinearLayout row1 = new LinearLayout(this);
-        startBtn = btn(row1, "Start");
-        Button watchBtn = btn(row1, "Send to watch");
-        LinearLayout row2 = new LinearLayout(this);
-        modeBtn = btn(row2, "");
-        voiceBtn = btn(row2, "");
-        followBtn = btn(row2, "");
-        styleBtn = btn(row2, "");
-        panel.addView(row1);
-        panel.addView(row2);
-        root.addView(panel);
+        // Round "recentre" button on the map.
+        followBtn = Ui.button(this, "◎", Ui.SECONDARY);
+        followBtn.setTextSize(20);
+        followBtn.setBackground(roundBg());
+        FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM | Gravity.START);
+        flp.setMargins(dp(12), 0, 0, dp(12));
+        frame.addView(followBtn, flp);
+        root.addView(frame, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        // ---- Bottom sheet.
+        LinearLayout sheet = new LinearLayout(this);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setBackgroundColor(Ui.SURFACE);
+        sheet.setPadding(dp(12), dp(12), dp(12), dp(8));
+        title = Ui.text(this, route.name, 18, Ui.TEXT, true);
+        title.setSingleLine(true);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        title.setPadding(dp(4), 0, dp(4), 0);
+        subtitle = Ui.text(this, "", 13, Ui.MUTED, false);
+        subtitle.setPadding(dp(4), 0, dp(4), dp(6));
+        sheet.addView(title);
+        sheet.addView(subtitle);
+
+        overview = new LinearLayout(this);
+        oDist = Ui.stat(overview, "Distance");
+        oUp = Ui.stat(overview, "Climb");
+        oDown = Ui.stat(overview, "Descent");
+        sheet.addView(overview);
+
+        live = new LinearLayout(this);
+        live.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout r1 = new LinearLayout(this), r2 = new LinearLayout(this);
+        sTime = Ui.stat(r1, "Time");
+        sDist = Ui.stat(r1, "Distance");
+        sSpeed = Ui.stat(r1, "Speed");
+        sSpeedLabel = (TextView) ((LinearLayout) sSpeed.getParent()).getChildAt(0);
+        sLeft = Ui.stat(r2, "To go");
+        sEta = Ui.stat(r2, "Arrive");
+        sClimb = Ui.stat(r2, "Climb left");
+        live.addView(r1);
+        live.addView(r2);
+        sheet.addView(live);
+
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setPadding(0, dp(6), 0, 0);
+        startBtn = Ui.rowButton(buttons, "Start", Ui.PRIMARY);
+        modeBtn = Ui.rowButton(buttons, "", Ui.SECONDARY);
+        Button watchBtn = Ui.rowButton(buttons, "⌚  To watch", Ui.SECONDARY);
+        sheet.addView(buttons);
+        root.addView(sheet);
         root.addView(NavBar.bar(this, ""));
         setContentView(root);
-        MapStyles.apply(this, map);
 
         startBtn.setOnClickListener(v -> {
             if (id.equals(NavService.running)) {
                 NavService.stop(this);
+                map.setMapOrientation(0);
             } else {
                 if (!hasLocation()) { askPermissions(); return; }
                 NavService.start(this, id, prefs.getString("mode", "walk"), prefs.getBoolean("voice", true));
                 follow = true;
+                map.getController().setZoom(17.0);
             }
             v.postDelayed(this::onNavUpdate, 300);
         });
@@ -144,39 +212,45 @@ public class RouteActivity extends Activity implements NavService.Listener {
                 (ok, msg) -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show()));
         modeBtn.setOnClickListener(v -> {
             prefs.edit().putString("mode", Navigator.nextMode(prefs.getString("mode", "walk"))).apply();
+            SettingsActivity.pushToWatch(this);
             labels();
+            onNavUpdate();
         });
-        voiceBtn.setOnClickListener(v -> { prefs.edit().putBoolean("voice", !prefs.getBoolean("voice", true)).apply(); labels(); });
-        followBtn.setOnClickListener(v -> { follow = !follow; labels(); onNavUpdate(); });
-        styleBtn.setOnClickListener(v -> {
-            prefs.edit().putInt("style", MapStyles.next(this, MapStyles.style(this))).apply();
-            MapStyles.apply(this, map);
-            labels();
+        followBtn.setOnClickListener(v -> {
+            if (navigating()) {
+                follow = true;
+                onNavUpdate();
+            } else {
+                map.setMapOrientation(0);
+                map.zoomToBoundingBox(box, true, dp(48));
+            }
+        });
+        // Dragging the map stops following until you tap ◎.
+        map.setOnTouchListener((v, e) -> {
+            if (e.getAction() == android.view.MotionEvent.ACTION_MOVE) follow = false;
+            return false;
         });
         labels();
         onNavUpdate();
     }
 
-    private void labels() {
-        modeBtn.setText(Navigator.modeLabel(prefs.getString("mode", "walk")));
-        voiceBtn.setText(prefs.getBoolean("voice", true) ? "Voice on" : "Voice off");
-        followBtn.setText(follow ? "Follow" : "Free");
-        styleBtn.setText(MapStyles.NAMES[MapStyles.style(this)]);
+    private GradientDrawable roundBg() {
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(0xF01A211D);
+        return d;
     }
 
-    private Button btn(LinearLayout row, String text) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setAllCaps(false);
-        row.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
-        return b;
+    private void labels() {
+        modeBtn.setText(Navigator.modeLabel(prefs.getString("mode", "walk")));
+        attrib.setText(MapStyles.attribution(this));
     }
 
     private Marker dot(GeoPoint gp, int color, int radiusDp) {
         GradientDrawable d = new GradientDrawable();
         d.setShape(GradientDrawable.OVAL);
         d.setColor(color);
-        d.setStroke(dp(2), Color.WHITE);
+        d.setStroke(dp(3), Color.WHITE);
         d.setSize(dp(radiusDp * 2), dp(radiusDp * 2));
         Marker m = new Marker(map);
         m.setPosition(gp);
@@ -187,50 +261,106 @@ public class RouteActivity extends Activity implements NavService.Listener {
         return m;
     }
 
+    private boolean navigating() {
+        return NavService.nav != null && id.equals(NavService.running);
+    }
+
     @Override
     public void onNavUpdate() {
         runOnUiThread(() -> {
-            if (big == null) return;
-            Navigator n = NavService.nav;
-            boolean mine = n != null && id.equals(NavService.running);
-            startBtn.setText(mine ? "Stop" : "Start");
-            if (mine) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            if (title == null) return;
+            boolean on = navigating();
+            startBtn.setText(on ? "Stop" : "Start");
+            startBtn.setBackground(Ui.button(this, "", on ? Ui.DANGER : Ui.PRIMARY).getBackground());
+            modeBtn.setVisibility(on ? View.GONE : View.VISIBLE);
+            overview.setVisibility(on ? View.GONE : View.VISIBLE);
+            live.setVisibility(on ? View.VISIBLE : View.GONE);
+            if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            if (!mine) {
-                big.setText(route.name);
-                small.setText(Route.formatDistance(route.length) + " · ↑ " + Units.height(route.ascent) + " · ↓ "
-                        + Units.height(route.descent) + " · " + route.turns.size() + " turns");
+
+            if (!on) {
+                card.setVisibility(View.GONE);
+                subtitle.setText(route.turns.size() + " turns · " + Navigator.modeLabel(prefs.getString("mode", "walk")));
+                oDist.setText(Route.formatDistance(route.length));
+                oUp.setText(Units.height(route.ascent));
+                oDown.setText(Units.height(route.descent));
                 me.setEnabled(false);
                 map.invalidate();
                 return;
             }
-            Navigator.State s = n.state();
+            Navigator.State s = NavService.nav.state();
+            card.setVisibility(View.VISIBLE);
+            subtitle.setText(Navigator.modeLabel(prefs.getString("mode", "walk")) + " · navigating");
             if (!s.hasFix) {
-                big.setText("Waiting for GPS…");
-                small.setText(Route.formatDistance(route.length) + " route");
+                arrow.setText("◌");
+                arrow.setTextColor(Ui.MUTED);
+                cardMain.setText("Finding GPS…");
+                cardSub.setText("Stand in the open for a moment");
+                updateStats();
                 return;
             }
             if (s.arrived) {
-                big.setText("You've arrived");
+                arrow.setText("⚑");
+                arrow.setTextColor(Ui.GREEN);
+                cardMain.setText("Arrived");
+                cardSub.setText(route.name);
             } else if (s.offRoute) {
-                big.setText("Off route · " + Route.formatDistance(s.crossTrack));
+                arrow.setText("⚠");
+                arrow.setTextColor(Ui.RED);
+                cardMain.setText("Off route");
+                cardSub.setText("The path is " + Route.formatDistance(s.crossTrack) + " away");
             } else if (s.nextTurn != null) {
                 Turn t = s.nextTurn;
-                big.setText(t.arrow() + "  " + t.describe() + " in " + Route.formatDistance(Math.max(0, s.toNextTurn)));
+                arrow.setText(t.arrow());
+                arrow.setTextColor(Ui.ACCENT);
+                cardMain.setText(Route.formatDistance(Math.max(0, s.toNextTurn)));
+                cardSub.setText(t.describe());
             } else {
-                big.setText("↑  Follow the route");
+                arrow.setText("↑");
+                arrow.setTextColor(Ui.ACCENT);
+                cardMain.setText(Route.formatDistance(s.remaining));
+                cardSub.setText("to the finish");
             }
-            small.setText(Route.formatDistance(s.remaining) + " to go · " + Route.formatDistance(s.along) + " done");
             GeoPoint gp = toGeo(s.x, s.y);
             me.setPosition(gp);
             me.setEnabled(true);
-            if (follow) map.getController().animateTo(gp);
+            if (follow) {
+                map.getController().animateTo(gp);
+                Stats st = NavService.stats;
+                double hd = st != null && !Double.isNaN(st.heading) ? st.heading : s.heading;
+                if (prefs.getBoolean("rotate", true) && !Double.isNaN(hd)) {
+                    float target = (float) -hd;
+                    float diff = Math.abs(((target - map.getMapOrientation()) % 360 + 540) % 360 - 180);
+                    if (diff > 8) map.setMapOrientation(target);
+                }
+            }
             map.invalidate();
+            updateStats();
         });
     }
 
+    private void updateStats() {
+        if (!navigating() || sTime == null) return;
+        Navigator n = NavService.nav;
+        Stats st = NavService.stats;
+        if (n == null || st == null) return;
+        Navigator.State s = n.state();
+        long now = System.currentTimeMillis();
+        sTime.setText(Units.duration(st.elapsed(now)));
+        sDist.setText(Route.formatDistance(st.distance));
+        if (n.mode() == Navigator.Mode.RUN) {
+            sSpeedLabel.setText("PACE");
+            sSpeed.setText(Units.pace(st.speed));
+        } else {
+            sSpeedLabel.setText("SPEED");
+            sSpeed.setText(Units.speed(st.speed));
+        }
+        sLeft.setText(Route.formatDistance(s.remaining));
+        sEta.setText(new SimpleDateFormat("HH:mm", Locale.UK).format(new Date(now + st.etaMs(s.remaining, n.typicalSpeed()))));
+        sClimb.setText(Units.height(route.climbLeft(s.along)));
+    }
+
     private GeoPoint toGeo(double x, double y) {
-        // Inverse of Route's local projection.
         double lat0 = route.lat[0], lon0 = route.lon[0];
         double ky = 111320.0, kx = 111320.0 * Math.cos(Math.toRadians(lat0));
         return new GeoPoint(lat0 + y / ky, lon0 + x / kx);
@@ -262,6 +392,7 @@ public class RouteActivity extends Activity implements NavService.Listener {
             map.onResume();
             MapStyles.apply(this, map); // settings may have changed
             labels();
+            ticker.post(tick);
         }
         NavService.listener = this;
         onNavUpdate();
@@ -269,10 +400,11 @@ public class RouteActivity extends Activity implements NavService.Listener {
 
     @Override
     protected void onPause() {
+        ticker.removeCallbacks(tick);
         if (NavService.listener == this) NavService.listener = null;
         if (map != null) map.onPause();
         super.onPause();
     }
 
-    private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+    private int dp(int v) { return Ui.dp(this, v); }
 }

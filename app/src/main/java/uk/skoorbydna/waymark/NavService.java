@@ -32,6 +32,7 @@ import java.util.Locale;
 
 import uk.skoorbydna.waymark.core.Navigator;
 import uk.skoorbydna.waymark.core.Route;
+import uk.skoorbydna.waymark.core.Stats;
 import uk.skoorbydna.waymark.core.Units;
 
 /** Follows the route in the background, with voice and vibration alerts. */
@@ -42,6 +43,7 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
     static volatile String running;
     static volatile Navigator nav;
     static volatile Listener listener;
+    static volatile Stats stats = new Stats();
 
     private static final String CH = "nav";
     private static final int NOTE_ID = 7;
@@ -79,6 +81,7 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
         Navigator.Mode mode = Navigator.parseMode(intent.getStringExtra("mode"));
         voice = intent.getBooleanExtra("voice", true);
         nav = new Navigator(r, mode, false, true);
+        stats = new Stats();
         running = id;
 
         NotificationManager nm = getSystemService(NotificationManager.class);
@@ -119,6 +122,9 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
     private void onFix(Location l) {
         Navigator n = nav;
         if (n == null) return;
+        stats.add(l.getLatitude(), l.getLongitude(), l.getTime(),
+                l.hasSpeed() ? l.getSpeed() : Float.NaN, l.hasBearing() ? l.getBearing() : Float.NaN,
+                l.hasAccuracy() ? l.getAccuracy() : Float.NaN);
         List<Navigator.Event> evs = new ArrayList<>();
         Navigator.State s = n.update(l.getLatitude(), l.getLongitude(),
                 l.hasAccuracy() ? l.getAccuracy() : Float.NaN, l.getTime(), evs);

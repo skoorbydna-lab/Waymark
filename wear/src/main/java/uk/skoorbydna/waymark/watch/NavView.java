@@ -10,6 +10,8 @@ import android.view.View;
 
 import uk.skoorbydna.waymark.core.Navigator;
 import uk.skoorbydna.waymark.core.Route;
+import uk.skoorbydna.waymark.core.Stats;
+import uk.skoorbydna.waymark.core.Units;
 import uk.skoorbydna.waymark.core.Turn;
 
 /**
@@ -34,7 +36,7 @@ public class NavView extends View {
     public NavView(Context c) {
         super(c);
         float d = getResources().getDisplayMetrics().density;
-        ahead.setColor(0xFFFF9800);
+        ahead.setColor(0xFFFF9A3C);
         ahead.setStyle(Paint.Style.STROKE);
         ahead.setStrokeWidth(5 * d);
         ahead.setStrokeCap(Paint.Cap.ROUND);
@@ -43,7 +45,7 @@ public class NavView extends View {
         done.setColor(0xFF4A4A4A);
         done.setStrokeWidth(3 * d);
         turnDot.setColor(Color.WHITE);
-        me.setColor(0xFF4FC3F7);
+        me.setColor(0xFF4FA3FF);
         toRoute.setColor(0xFFFF5252);
         toRoute.setStrokeWidth(3 * d);
         toRoute.setPathEffect(new android.graphics.DashPathEffect(new float[]{8 * d, 6 * d}, 0));
@@ -55,9 +57,57 @@ public class NavView extends View {
         setBackgroundColor(Color.BLACK);
     }
 
+    private boolean statsPage;
+
     public void cycleZoom() {
         zoom = (zoom + 1) % RADII.length;
         invalidate();
+    }
+
+    /** Crown: +1 zooms in, -1 zooms out. */
+    public void zoomBy(int dir) {
+        zoom = Math.max(0, Math.min(RADII.length - 1, zoom - dir));
+        invalidate();
+    }
+
+    public boolean showingStats() { return statsPage; }
+
+    public void toggleStats() {
+        statsPage = !statsPage;
+        invalidate();
+    }
+
+    private final Paint label = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint value = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    /** Big-number page: time, distance, speed/pace, to go, arrival time. */
+    private void drawStats(Canvas c, Navigator n, Navigator.State s, int w, int h) {
+        Stats st = NavService.stats;
+        long now = System.currentTimeMillis();
+        label.setColor(0xFF8E9A93);
+        label.setTextAlign(Paint.Align.CENTER);
+        label.setTextSize(w * 0.045f);
+        label.setLetterSpacing(0.1f);
+        value.setColor(Color.WHITE);
+        value.setTextAlign(Paint.Align.CENTER);
+        value.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        boolean run = n.mode() == Navigator.Mode.RUN;
+        String[][] rows = {
+                {"TIME", Units.duration(st.elapsed(now))},
+                {"DISTANCE", Route.formatDistance(st.distance)},
+                {run ? "PACE" : "SPEED", run ? Units.pace(st.speed) : Units.speed(st.speed)},
+                {"TO GO", Route.formatDistance(s.remaining)},
+                {"ARRIVE", new java.text.SimpleDateFormat("HH:mm", java.util.Locale.UK)
+                        .format(new java.util.Date(now + st.etaMs(s.remaining, n.typicalSpeed())))},
+        };
+        float top = h * 0.17f, step = h * 0.142f;
+        for (int i = 0; i < rows.length; i++) {
+            float y = top + i * step;
+            c.drawText(rows[i][0], w / 2f, y, label);
+            value.setTextSize(w * (i == 0 ? 0.10f : 0.085f));
+            value.setColor(i == 3 ? 0xFFFF9A3C : Color.WHITE);
+            c.drawText(rows[i][1], w / 2f, y + w * 0.085f, value);
+        }
     }
 
     @Override
@@ -72,6 +122,10 @@ public class NavView extends View {
         }
         Navigator.State s = n.state();
         Route r = n.route;
+        if (statsPage) {
+            drawStats(c, n, s, w, h);
+            return;
+        }
         if (!s.hasFix) {
             c.drawText("Waiting for GPS…", w / 2f, h * 0.45f, bigText);
             c.drawText("Stand still in the open", w / 2f, h * 0.58f, smallText);
@@ -82,7 +136,10 @@ public class NavView extends View {
         float cx = w / 2f, cy = h * 0.60f;
         double radius = RADII[zoom];
         double scale = (w * 0.45) / radius;
-        double hd = Double.isNaN(s.heading) ? 0 : Math.toRadians(s.heading);
+        Stats st0 = NavService.stats;
+        double hdg = st0 != null && !Double.isNaN(st0.heading) ? st0.heading : s.heading;
+        boolean rotate = getContext().getSharedPreferences("waymark", Context.MODE_PRIVATE).getBoolean("rotate", true);
+        double hd = Double.isNaN(hdg) || !rotate ? 0 : Math.toRadians(hdg);
         double cos = Math.cos(hd), sin = Math.sin(hd);
         double lim = radius * 2.2;
 

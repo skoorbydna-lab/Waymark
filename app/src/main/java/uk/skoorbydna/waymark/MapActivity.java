@@ -89,6 +89,11 @@ public class MapActivity extends Activity {
             lastFix = new GeoPoint(l.getLatitude(), l.getLongitude());
             me.setPosition(lastFix);
             me.setEnabled(true);
+            if (!planning && prefs.getBoolean("rotate", true) && l.hasBearing() && l.hasSpeed() && l.getSpeed() > 0.8f) {
+                float target = -l.getBearing();
+                float diff = Math.abs(((target - map.getMapOrientation()) % 360 + 540) % 360 - 180);
+                if (diff > 8) map.setMapOrientation(target);
+            }
             if (!centred) {
                 centred = true;
                 map.getController().setZoom(15.0);
@@ -116,8 +121,8 @@ public class MapActivity extends Activity {
         frame.addView(map, new FrameLayout.LayoutParams(-1, -1));
         attrib = new TextView(this);
         attrib.setTextSize(10);
-        attrib.setTextColor(0xFF333333);
-        attrib.setBackgroundColor(0xAAFFFFFF);
+        attrib.setTextColor(Ui.MUTED);
+        attrib.setBackgroundColor(0xAA0F1412);
         attrib.setPadding(dp(4), dp(1), dp(4), dp(1));
         frame.addView(attrib, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END));
         root.addView(frame, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -154,16 +159,17 @@ public class MapActivity extends Activity {
 
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(8), dp(6), dp(8), dp(6));
+        panel.setPadding(dp(8), dp(8), dp(8), dp(6));
+        panel.setBackgroundColor(Ui.SURFACE);
         info = new TextView(this);
         info.setTextSize(16);
         info.setTypeface(Typeface.DEFAULT_BOLD);
-        info.setTextColor(0xFF1B2A1B);
+        info.setTextColor(Ui.TEXT);
         info.setPadding(dp(4), 0, dp(4), dp(4));
         panel.addView(info);
 
         browseRow = new LinearLayout(this);
-        Button plan = btn(browseRow, "Plan a route");
+        Button plan = btn(browseRow, "Plan here");
         Button centre = btn(browseRow, "Centre on me");
         styleBtn = btn(browseRow, "");
         planRow1 = new LinearLayout(this);
@@ -197,6 +203,7 @@ public class MapActivity extends Activity {
             } else { clearPlan(); NavBar.go(this, NavBar.MAP); }
         });
         centre.setOnClickListener(v -> {
+            if (!prefs.getBoolean("rotate", true)) map.setMapOrientation(0);
             if (lastFix != null) map.getController().animateTo(lastFix);
             else Toast.makeText(this, "Waiting for GPS…", Toast.LENGTH_SHORT).show();
         });
@@ -565,11 +572,7 @@ public class MapActivity extends Activity {
     }
 
     private Button btn(LinearLayout row, String text) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setAllCaps(false);
-        row.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
-        return b;
+        return Ui.rowButton(row, text, text.equals("Save route") ? Ui.PRIMARY : Ui.SECONDARY);
     }
 
     private Marker dot(GeoPoint gp, int color, int radiusDp) {

@@ -45,6 +45,7 @@ public class MapActivity extends Activity {
     private boolean follow = true;
     private GeoPoint lastFix;
     private float rotary;
+    private boolean rotate;
     private FusedLocationProviderClient flp;
 
     private final LocationCallback cb = new LocationCallback() {
@@ -57,6 +58,12 @@ public class MapActivity extends Activity {
             me.setPosition(lastFix);
             me.setEnabled(true);
             if (first) map.getController().setZoom(16.0);
+            // Heading up: turn the map to face the direction of travel (from GPS, no compass needed).
+            if (rotate && follow && l.hasBearing() && l.hasSpeed() && l.getSpeed() > 0.8f) {
+                float target = -l.getBearing();
+                float diff = Math.abs(((target - map.getMapOrientation()) % 360 + 540) % 360 - 180);
+                if (diff > 8) map.setMapOrientation(target);
+            }
             if (follow) map.getController().setCenter(lastFix);
             map.invalidate();
         }
@@ -66,10 +73,11 @@ public class MapActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         MapSetup.init(this);
+        rotate = getSharedPreferences("waymark", MODE_PRIVATE).getBoolean("rotate", true);
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
         map = new MapView(this);
-        map.setTileSource(MapStyles.source(this, MapStyles.style(this)));
+        MapStyles.apply(this, map);
         map.setMultiTouchControls(true);
         map.setTilesScaledToDpi(true);
         map.getZoomController().setVisibility(org.osmdroid.views.CustomZoomButtonsController.Visibility.NEVER);
@@ -128,6 +136,7 @@ public class MapActivity extends Activity {
         recentre.setOnClickListener(v -> {
             follow = true;
             recentre.setAlpha(0.5f);
+            if (!rotate) map.setMapOrientation(0);
             if (lastFix != null) map.getController().animateTo(lastFix);
         });
 

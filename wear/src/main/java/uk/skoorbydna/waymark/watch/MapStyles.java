@@ -101,6 +101,17 @@ final class MapStyles {
             t.setLoadingLineColor(Color.TRANSPARENT);
             map.getOverlays().add(0, t);
         }
+        map.getOverlayManager().getTilesOverlay().setColorFilter(
+                prefs(c).getBoolean("night", false) ? NIGHT : null);
+        map.getOverlayManager().getTilesOverlay().setLoadingBackgroundColor(0xFF000000);
+        map.getOverlayManager().getTilesOverlay().setLoadingLineColor(0xFF111111);
         map.invalidate();
     }
+
+    /** Inverts the light map and lifts it a little: dark land, light lines. */
+    static final android.graphics.ColorMatrixColorFilter NIGHT = new android.graphics.ColorMatrixColorFilter(new float[]{
+            -0.85f, 0, 0, 0, 235,
+            0, -0.85f, 0, 0, 240,
+            0, 0, -0.85f, 0, 238,
+            0, 0, 0, 1, 0});
 }

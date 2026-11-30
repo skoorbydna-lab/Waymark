@@ -100,7 +100,9 @@ public final class Navigator {
         return saver ? 30000 : 15000;
     }
 
-    private double typicalSpeed() { return mode == Mode.BIKE ? 6.5 : mode == Mode.RUN ? 3.2 : 1.5; }
+    public Mode mode() { return mode; }
+
+    public double typicalSpeed() { return mode == Mode.BIKE ? 6.5 : mode == Mode.RUN ? 3.2 : 1.5; }
 
     /** Feed one GPS fix. Events (turns, off route …) are appended to {@code events}. */
     public State update(double lat, double lon, float accuracy, long timeMs, List<Event> events) {

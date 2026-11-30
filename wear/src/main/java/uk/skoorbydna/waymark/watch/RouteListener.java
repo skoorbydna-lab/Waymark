@@ -40,6 +40,8 @@ public class RouteListener extends WearableListenerService {
                 .putBoolean("imperial", m.getBoolean("imperial", false))
                 .putString("mode", m.getString("mode", "walk"))
                 .putInt("style", m.getInt("style", 0))
+                .putBoolean("rotate", m.getBoolean("rotate", true))
+                .putBoolean("night", m.getBoolean("night", false))
                 .putString("osKey", m.getString("osKey", ""))
                 .putString("tfKey", m.getString("tfKey", ""))
                 .apply();

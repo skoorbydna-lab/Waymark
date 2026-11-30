@@ -33,6 +33,32 @@ public class MainActivity extends Activity implements NavService.Listener {
     private String pendingId;
     private float lastTouchY;
 
+    /** The crown zooms the navigation view. */
+    @Override
+    public boolean dispatchGenericMotionEvent(android.view.MotionEvent e) {
+        if (navView != null && navView.getParent() != null && e.getAction() == android.view.MotionEvent.ACTION_SCROLL
+                && e.isFromSource(android.view.InputDevice.SOURCE_ROTARY_ENCODER)) {
+            rotary += -e.getAxisValue(android.view.MotionEvent.AXIS_SCROLL);
+            if (Math.abs(rotary) >= 1f) {
+                navView.zoomBy(rotary > 0 ? 1 : -1);
+                rotary = 0;
+            }
+            return true;
+        }
+        return super.dispatchGenericMotionEvent(e);
+    }
+
+    private float rotary;
+    // Keeps the clock on the stats page ticking while the screen is on (nothing runs once it's off).
+    private final android.os.Handler ticker = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable tick = new Runnable() {
+        @Override
+        public void run() {
+            if (navView.showingStats() && navView.getParent() != null) navView.invalidate();
+            ticker.postDelayed(this, 1000);
+        }
+    };
+
     static void routesChanged() {
         MainActivity a = current;
         if (a != null) a.runOnUiThread(a::showList);
@@ -56,7 +82,7 @@ public class MainActivity extends Activity implements NavService.Listener {
         navView.setOnTouchListener((v, e) -> { lastTouchY = e.getY(); return false; });
         navView.setOnClickListener(v -> {
             if (lastTouchY > v.getHeight() * 0.78f) startActivity(new android.content.Intent(this, MapActivity.class));
-            else navView.cycleZoom();
+            else navView.toggleStats();
         });
         navView.setOnLongClickListener(v -> {
             new AlertDialog.Builder(this)
@@ -73,6 +99,7 @@ public class MainActivity extends Activity implements NavService.Listener {
         super.onResume();
         current = this;
         NavService.listener = this;
+        ticker.post(tick);
         onNavUpdate();
         if (NavService.running == null) {
             // Pick up any routes sent while the app was closed.
@@ -82,6 +109,7 @@ public class MainActivity extends Activity implements NavService.Listener {
 
     @Override
     protected void onPause() {
+        ticker.removeCallbacks(tick);
         if (NavService.listener == this) NavService.listener = null;
         if (current == this) current = null;
         super.onPause();
@@ -103,11 +131,12 @@ public class MainActivity extends Activity implements NavService.Listener {
         if (NavService.nav != null) return;
         list.removeAllViews();
 
-        TextView title = text("Waymark", 18, Color.WHITE);
+        TextView title = text("Waymark", 18, 0xFFFF9A3C);
         title.setGravity(Gravity.CENTER);
         list.addView(title);
 
-        Button mapBtn = button("Map", 0xFF1565C0);
+        Button mapBtn = button("\u25CE  Map", 0xFFFF9A3C);
+        mapBtn.setTextColor(0xFF1A1206);
         mapBtn.setOnClickListener(v -> startActivity(new android.content.Intent(this, MapActivity.class)));
         list.addView(mapBtn);
 
@@ -121,15 +150,15 @@ public class MainActivity extends Activity implements NavService.Listener {
         for (String id : ids) {
             Route r;
             try { r = RouteFiles.load(this, id); } catch (Exception e) { continue; }
-            Button b = button(r.name + "\n" + Route.formatDistance(r.length) + " · ↑" + Units.height(r.ascent), 0xFF2E5E3A);
+            Button b = button(r.name + "\n" + Route.formatDistance(r.length) + " · ↑" + Units.height(r.ascent), 0xFF26302A);
             b.setOnClickListener(v -> begin(id));
             list.addView(b);
         }
 
-        Button mode = button("", 0xFF333333);
-        Button saver = button("", 0xFF333333);
-        Button turns = button("", 0xFF333333);
-        Button units = button("", 0xFF333333);
+        Button mode = button("", 0xFF1A211D);
+        Button saver = button("", 0xFF1A211D);
+        Button turns = button("", 0xFF1A211D);
+        Button units = button("", 0xFF1A211D);
         Runnable label = () -> {
             mode.setText("Activity: " + Navigator.modeLabel(prefs.getString("mode", "walk")));
             units.setText("Units: " + (prefs.getBoolean("imperial", false) ? "Miles" : "Km"));
@@ -153,7 +182,7 @@ public class MainActivity extends Activity implements NavService.Listener {
         list.addView(saver);
         list.addView(turns);
 
-        TextView help = text("Buzzes: 2 = left, 3 = right, 4 = turn around, long = off route, 1 = back on route.\nWhile navigating: tap to zoom, tap the bottom for the map, long-press to stop.", 11, 0xFF999999);
+        TextView help = text("Buzzes: 2 = left, 3 = right, 4 = turn around, long = off route, 1 = back on route.\nWhile navigating: crown zooms, tap for stats, tap the bottom for the map, long-press to stop.", 11, 0xFF999999);
         help.setGravity(Gravity.CENTER);
         help.setPadding(0, dp(8), 0, 0);
         list.addView(help);

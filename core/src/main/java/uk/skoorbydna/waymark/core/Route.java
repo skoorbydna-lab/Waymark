@@ -24,6 +24,7 @@ public final class Route {
     public final double[] x, y;         // metres east / north of the first point
     public final double[] cum;          // distance along the route to each point
     public final double length, ascent, descent;
+    public final double[] climbTo;      // ascent from the start up to each point
     public final List<Turn> turns;
 
     private final double lat0, lon0, kx, ky;
@@ -51,15 +52,24 @@ public final class Route {
 
         // Ascent with a 4 m hysteresis so GPS/DEM noise doesn't inflate it.
         double up = 0, down = 0, ref = Double.NaN;
-        for (float e : ele) {
-            if (Float.isNaN(e)) continue;
-            if (Double.isNaN(ref)) { ref = e; continue; }
-            if (e - ref >= 4) { up += e - ref; ref = e; }
-            else if (ref - e >= 4) { down += ref - e; ref = e; }
+        climbTo = new double[n];
+        for (int i = 0; i < n; i++) {
+            float e = ele[i];
+            if (!Float.isNaN(e)) {
+                if (Double.isNaN(ref)) ref = e;
+                else if (e - ref >= 4) { up += e - ref; ref = e; }
+                else if (ref - e >= 4) { down += ref - e; ref = e; }
+            }
+            climbTo[i] = up;
         }
         ascent = up;
         descent = down;
         turns = findTurns();
+    }
+
+    /** Climbing still to do from distance d along the route. */
+    public double climbLeft(double d) {
+        return Math.max(0, ascent - climbTo[segmentAt(d)]);
     }
 
     public double projX(double la, double lo) { return (lo - lon0) * kx; }

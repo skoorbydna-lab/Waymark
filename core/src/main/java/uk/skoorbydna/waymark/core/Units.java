@@ -36,4 +36,26 @@ public final class Units {
         if (m < MILE / 4) return (Math.round(m / YARD / 5.0) * 5) + " yards";
         return String.format(Locale.UK, "%.1f miles", m / MILE);
     }
+
+    /** Speed: "12.4 km/h" / "7.7 mph". */
+    public static String speed(double mps) {
+        if (Double.isNaN(mps) || mps < 0) mps = 0;
+        double v = imperial ? mps * 3600 / MILE : mps * 3.6;
+        return String.format(Locale.UK, "%.1f %s", v, imperial ? "mph" : "km/h");
+    }
+
+    /** Pace: "5:32 /km" / "8:55 /mi". */
+    public static String pace(double mps) {
+        if (Double.isNaN(mps) || mps < 0.3) return imperial ? "–:–– /mi" : "–:–– /km";
+        double secs = (imperial ? MILE : 1000) / mps;
+        long s = Math.round(secs);
+        return String.format(Locale.UK, "%d:%02d %s", s / 60, s % 60, imperial ? "/mi" : "/km");
+    }
+
+    /** Elapsed time: "47:05" or "1:47:05". */
+    public static String duration(long ms) {
+        long s = Math.max(0, ms / 1000);
+        if (s >= 3600) return String.format(Locale.UK, "%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60);
+        return String.format(Locale.UK, "%d:%02d", s / 60, s % 60);
+    }
 }

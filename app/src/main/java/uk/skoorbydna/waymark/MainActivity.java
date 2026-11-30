@@ -28,28 +28,27 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        int pad = dp(16);
+        int pad = dp(14);
         ScrollView sv = new ScrollView(this);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(pad, pad, pad, pad);
+        root.setPadding(pad, 0, pad, pad);
         sv.addView(root);
 
-        Button imp = new Button(this);
-        imp.setText("Import GPX file");
+        LinearLayout actions = new LinearLayout(this);
+        Button imp = Ui.rowButton(actions, "Import GPX", Ui.SECONDARY);
+        Button plan = Ui.rowButton(actions, "Plan a route", Ui.PRIMARY);
         imp.setOnClickListener(v -> {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("*/*");
             startActivityForResult(i, PICK_GPX);
         });
-        root.addView(imp);
+        plan.setOnClickListener(v -> NavBar.go(this, NavBar.PLAN));
+        root.addView(actions);
 
-        TextView tip = new TextView(this);
-        tip.setText("Tip: in Outdooractive open a route, choose Share › GPX file (or download the GPX), then open it with Waymark. Or use Plan and tap points on the map – the route follows paths.\nLong-press a route to delete it.");
-        tip.setTextSize(13);
-        tip.setTextColor(Color.GRAY);
-        tip.setPadding(0, dp(8), 0, dp(16));
+        TextView tip = Ui.text(this, "From Outdooractive: open a route › Share › GPX file, then choose Waymark. Long-press a route to delete it.", 12, Ui.MUTED, false);
+        tip.setPadding(dp(4), dp(6), dp(4), dp(14));
         root.addView(tip);
 
         list = new LinearLayout(this);
@@ -58,6 +57,7 @@ public class MainActivity extends Activity {
 
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
+        page.addView(Ui.header(this, "Waymark", "Your routes"));
         page.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
         page.addView(NavBar.bar(this, NavBar.ROUTES));
         setContentView(page);
@@ -117,16 +117,16 @@ public class MainActivity extends Activity {
         list.removeAllViews();
         final String running = NavService.running;
         if (running != null) {
-            Button back = new Button(this);
-            back.setText("● Navigating – tap to return");
+            Button back = Ui.button(this, "\u25CF  Navigating – tap to return", Ui.PRIMARY);
             back.setOnClickListener(v -> startActivity(new Intent(this, RouteActivity.class).putExtra("id", running)));
-            list.addView(back);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.bottomMargin = dp(10);
+            list.addView(back, lp);
         }
         List<String> ids = RouteStore.ids(this);
         if (ids.isEmpty()) {
-            TextView t = new TextView(this);
-            t.setText("No routes yet.");
-            t.setPadding(0, dp(24), 0, 0);
+            TextView t = Ui.text(this, "No routes yet.\nImport a GPX file or plan one on the map.", 15, Ui.MUTED, false);
+            t.setPadding(0, dp(40), 0, 0);
             t.setGravity(Gravity.CENTER);
             list.addView(t);
             return;
@@ -134,22 +134,30 @@ public class MainActivity extends Activity {
         for (String id : ids) {
             Route r;
             try { r = RouteStore.load(this, id); } catch (Exception e) { continue; }
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.VERTICAL);
-            row.setPadding(dp(12), dp(12), dp(12), dp(12));
-            row.setBackgroundColor(0xFFF1F4EE);
+            LinearLayout row = Ui.card(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackground(new android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(0x22FFFFFF), Ui.rounded(this, Ui.SURFACE, 16), null));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
             lp.bottomMargin = dp(8);
-            TextView n = new TextView(this);
-            n.setText(r.name);
-            n.setTextSize(17);
-            n.setTypeface(Typeface.DEFAULT_BOLD);
-            n.setTextColor(0xFF1B2A1B);
-            TextView d = new TextView(this);
-            d.setText(Route.formatDistance(r.length) + "  ·  ↑ " + Units.height(r.ascent));
-            d.setTextColor(0xFF555555);
-            row.addView(n);
-            row.addView(d);
+
+            RouteThumb thumb = new RouteThumb(this, r);
+            row.addView(thumb, new LinearLayout.LayoutParams(dp(56), dp(56)));
+            LinearLayout txt = new LinearLayout(this);
+            txt.setOrientation(LinearLayout.VERTICAL);
+            txt.setPadding(dp(14), 0, 0, 0);
+            TextView n = Ui.text(this, r.name, 16, Ui.TEXT, true);
+            n.setSingleLine(true);
+            n.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            TextView d = Ui.text(this, Route.formatDistance(r.length) + "   \u2191 " + Units.height(r.ascent)
+                    + "   \u2193 " + Units.height(r.descent), 13, Ui.MUTED, false);
+            txt.addView(n);
+            txt.addView(d);
+            row.addView(txt, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView chev = Ui.text(this, "\u203A", 26, Ui.MUTED, false);
+            row.addView(chev);
+
             row.setOnClickListener(v -> startActivity(new Intent(this, RouteActivity.class).putExtra("id", id)));
             row.setOnLongClickListener(v -> {
                 new AlertDialog.Builder(this)
