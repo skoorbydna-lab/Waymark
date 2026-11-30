@@ -76,6 +76,9 @@ public class SettingsActivity extends Activity {
             labels();
         });
 
+        dataSection(col, "Phone data panel", "Fields under the map while navigating.", "phoneGrid", "phoneFields", 6, false);
+        dataSection(col, "Watch data screen", "The stats page on the watch (tap the route view to get there).", "watchGrid", "watchFields", 4, true);
+
         keyField(col, "OS Maps API key", "Unlocks the OS Outdoor map style (free key from osdatahub.os.uk).", "osKey");
         keyField(col, "Thunderforest API key", "Unlocks OpenCycleMap and Thunderforest Outdoors (free Hobby key from thunderforest.com).", "tfKey");
 
@@ -143,6 +146,67 @@ public class SettingsActivity extends Activity {
         col.addView(card, lp);
     }
 
+    /** Grid size plus a button per slot to choose which field goes there. */
+    private void dataSection(LinearLayout col, String title, String help, String gridKey, String fieldsKey,
+                             int defSize, boolean watch) {
+        LinearLayout card = Ui.card(this);
+        card.addView(Ui.text(this, title, 15, Ui.TEXT, true));
+        TextView h = Ui.text(this, help, 12, Ui.MUTED, false);
+        h.setPadding(0, dp(2), 0, dp(6));
+        card.addView(h);
+        LinearLayout sizes = new LinearLayout(this);
+        card.addView(sizes);
+        LinearLayout slots = new LinearLayout(this);
+        slots.setOrientation(LinearLayout.VERTICAL);
+        card.addView(slots);
+        Runnable[] build = new Runnable[1];
+        build[0] = () -> {
+            int size = prefs.getInt(gridKey, defSize);
+            String mode = prefs.getString("mode", "walk");
+            String[] f = uk.skoorbydna.waymark.core.Fields.parse(prefs.getString(fieldsKey, ""), size, mode);
+            sizes.removeAllViews();
+            for (int sz : uk.skoorbydna.waymark.core.Fields.SIZES) {
+                Button b = Ui.rowButton(sizes, String.valueOf(sz), sz == size ? Ui.PRIMARY : Ui.SECONDARY);
+                b.setOnClickListener(v -> {
+                    String[] cur = uk.skoorbydna.waymark.core.Fields.parse(prefs.getString(fieldsKey, ""), sz, mode);
+                    prefs.edit().putInt(gridKey, sz).putString(fieldsKey, uk.skoorbydna.waymark.core.Fields.join(cur)).apply();
+                    if (watch) pushToWatch(this);
+                    build[0].run();
+                });
+            }
+            slots.removeAllViews();
+            for (int i = 0; i < f.length; i++) {
+                final int slot = i;
+                LinearLayout row = new LinearLayout(this);
+                row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                TextView n = Ui.text(this, "Field " + (i + 1), 13, Ui.MUTED, false);
+                row.addView(n, new LinearLayout.LayoutParams(dp(70), -2));
+                Button b = Ui.rowButton(row, uk.skoorbydna.waymark.core.Fields.name(f[i]), Ui.SECONDARY);
+                b.setTextColor(Ui.ACCENT);
+                b.setOnClickListener(v -> {
+                    String[] ids = uk.skoorbydna.waymark.core.Fields.IDS;
+                    int cur = 0;
+                    for (int k = 0; k < ids.length; k++) if (ids[k].equals(f[slot])) cur = k;
+                    new android.app.AlertDialog.Builder(this)
+                            .setTitle("Field " + (slot + 1))
+                            .setSingleChoiceItems(uk.skoorbydna.waymark.core.Fields.NAMES, cur, (d, w) -> {
+                                f[slot] = ids[w];
+                                prefs.edit().putString(fieldsKey, uk.skoorbydna.waymark.core.Fields.join(f)).apply();
+                                if (watch) pushToWatch(this);
+                                d.dismiss();
+                                build[0].run();
+                            })
+                            .show();
+                });
+                slots.addView(row);
+            }
+        };
+        build[0].run();
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = dp(8);
+        col.addView(card, lp);
+    }
+
     private void labels() {
         units.setText(prefs.getBoolean("imperial", false) ? "Imperial" : "Metric");
         mode.setText(Navigator.modeLabel(prefs.getString("mode", "walk")));
@@ -161,6 +225,8 @@ public class SettingsActivity extends Activity {
         req.getDataMap().putString("mode", p.getString("mode", "walk"));
         req.getDataMap().putInt("style", p.getInt("style", 0));
         req.getDataMap().putBoolean("rotate", p.getBoolean("rotate", true));
+        req.getDataMap().putInt("watchGrid", p.getInt("watchGrid", 4));
+        req.getDataMap().putString("watchFields", p.getString("watchFields", ""));
         req.getDataMap().putBoolean("night", p.getBoolean("night", false));
         req.getDataMap().putString("osKey", p.getString("osKey", ""));
         req.getDataMap().putString("tfKey", p.getString("tfKey", ""));

@@ -8,6 +8,7 @@ import android.graphics.Path;
 import android.graphics.Typeface;
 import android.view.View;
 
+import uk.skoorbydna.waymark.core.Fields;
 import uk.skoorbydna.waymark.core.Navigator;
 import uk.skoorbydna.waymark.core.Route;
 import uk.skoorbydna.waymark.core.Stats;
@@ -32,6 +33,16 @@ public class NavView extends View {
     private final Paint smallText = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
     private final Path tri = new Path();
+    private final Path path2 = new Path();
+
+    /** Adds one route segment to the path if any of it can be on screen. */
+    private static void segment(Path p, double ax, double ay, double bx, double by, Navigator.State s,
+                                float cx, float cy, double cos, double sin, double scale, double lim) {
+        double dax = ax - s.x, day = ay - s.y, dbx = bx - s.x, dby = by - s.y;
+        if (Math.max(dax, dbx) < -lim || Math.min(dax, dbx) > lim || Math.max(day, dby) < -lim || Math.min(day, dby) > lim) return;
+        p.moveTo((float) (cx + (dax * cos - day * sin) * scale), (float) (cy - (dax * sin + day * cos) * scale));
+        p.lineTo((float) (cx + (dbx * cos - dby * sin) * scale), (float) (cy - (dbx * sin + dby * cos) * scale));
+    }
 
     public NavView(Context c) {
         super(c);
@@ -132,35 +143,59 @@ public class NavView extends View {
     private final Paint label = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint value = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-    /** Big-number page: time, distance, speed/pace, to go, arrival time. */
+    private final Paint grid = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    /** Data page: a grid of 1–6 fields chosen in the phone's Settings. Numbers are as big as the cell allows. */
     private void drawStats(Canvas c, Navigator n, Navigator.State s, int w, int h) {
         Stats st = NavService.stats;
         long now = System.currentTimeMillis();
+        android.content.SharedPreferences p = getContext().getSharedPreferences("waymark", Context.MODE_PRIVATE);
+        int size = p.getInt("watchGrid", 4);
+        String[] f = Fields.parse(p.getString("watchFields", ""), size, p.getString("mode", "walk"));
         label.setColor(0xFF8E9A93);
         label.setTextAlign(Paint.Align.CENTER);
-        label.setTextSize(w * 0.045f);
-        label.setLetterSpacing(0.1f);
-        value.setColor(Color.WHITE);
+        label.setLetterSpacing(0.08f);
         value.setTextAlign(Paint.Align.CENTER);
         value.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        boolean run = n.mode() == Navigator.Mode.RUN;
-        String[][] rows = {
-                {"TIME", Units.duration(st.elapsed(now))},
-                {"DISTANCE", Route.formatDistance(st.distance)},
-                {run ? "PACE" : "SPEED", run ? Units.pace(st.speed) : Units.speed(st.speed)},
-                {"TO GO", Route.formatDistance(s.remaining)},
-                {"ARRIVE", new java.text.SimpleDateFormat("HH:mm", java.util.Locale.UK)
-                        .format(new java.util.Date(now + st.etaMs(s.remaining, n.typicalSpeed())))},
-        };
-        float top = h * 0.17f, step = h * 0.142f;
-        for (int i = 0; i < rows.length; i++) {
-            float y = top + i * step;
-            c.drawText(rows[i][0], w / 2f, y, label);
-            value.setTextSize(w * (i == 0 ? 0.10f : 0.085f));
-            value.setColor(i == 3 ? 0xFFFF9A3C : Color.WHITE);
-            c.drawText(rows[i][1], w / 2f, y + w * 0.085f, value);
+        grid.setColor(0xFF2A332E);
+        grid.setStrokeWidth(Math.max(1, w * 0.004f));
+
+        // Cells as {left, top, right, bottom} in fractions of the (round) screen, kept inside the circle.
+        float[][] cells;
+        switch (size) {
+            case 1: cells = new float[][]{{.1f, .25f, .9f, .75f}}; break;
+            case 2: cells = new float[][]{{.12f, .14f, .88f, .5f}, {.12f, .5f, .88f, .86f}}; break;
+            case 3: cells = new float[][]{{.15f, .1f, .85f, .38f}, {.06f, .38f, .94f, .64f}, {.15f, .64f, .85f, .9f}}; break;
+            case 4: cells = new float[][]{{.1f, .18f, .5f, .5f}, {.5f, .18f, .9f, .5f}, {.1f, .5f, .5f, .82f}, {.5f, .5f, .9f, .82f}}; break;
+            default: cells = new float[][]{{.17f, .12f, .5f, .37f}, {.5f, .12f, .83f, .37f}, {.05f, .37f, .5f, .63f},
+                    {.5f, .37f, .95f, .63f}, {.17f, .63f, .5f, .88f}, {.5f, .63f, .83f, .88f}};
+        }
+        for (int i = 0; i < cells.length && i < f.length; i++) {
+            float l = cells[i][0] * w, t = cells[i][1] * h, r = cells[i][2] * w, b = cells[i][3] * h;
+            float cw = r - l, ch = b - t;
+            label.setTextSize(Math.min(ch * 0.17f, w * 0.05f));
+            String v = Fields.value(f[i], n, st, now);
+            // Fit the number to the cell: start big and shrink until it fits the width.
+            float size0 = ch * 0.55f;
+            value.setTextSize(size0);
+            float tw = value.measureText(v);
+            if (tw > cw * 0.94f) value.setTextSize(size0 * cw * 0.94f / tw);
+            value.setColor("togo".equals(f[i]) || "nextturn".equals(f[i]) ? 0xFFFF9A3C : Color.WHITE);
+            float mid = (l + r) / 2;
+            c.drawText(Fields.label(f[i]), mid, t + ch * 0.3f, label);
+            c.drawText(v, mid, t + ch * 0.3f + value.getTextSize() * 0.95f, value);
+        }
+        // Thin dividers.
+        if (size == 2) c.drawLine(.12f * w, .5f * h, .88f * w, .5f * h, grid);
+        if (size == 3) { c.drawLine(.08f * w, .38f * h, .92f * w, .38f * h, grid); c.drawLine(.08f * w, .64f * h, .92f * w, .64f * h, grid); }
+        if (size == 4) { c.drawLine(.08f * w, .5f * h, .92f * w, .5f * h, grid); c.drawLine(.5f * w, .18f * h, .5f * w, .82f * h, grid); }
+        if (size == 6) {
+            c.drawLine(.1f * w, .37f * h, .9f * w, .37f * h, grid);
+            c.drawLine(.1f * w, .63f * h, .9f * w, .63f * h, grid);
+            c.drawLine(.5f * w, .12f * h, .5f * w, .88f * h, grid);
         }
     }
+
 
     @Override
     protected void onDraw(Canvas c) {
@@ -200,21 +235,22 @@ public class NavView extends View {
         double lim = radius * 2.2;
 
         // Route: walked part grey, the rest orange. Only points near us are drawn.
-        for (int pass = 0; pass < 2; pass++) {
-            path.reset();
-            boolean penDown = false;
-            for (int i = 0; i < r.x.length; i++) {
-                boolean isDone = r.cum[i] <= s.along;
-                boolean include = pass == 0 ? r.cum[i] <= s.along || (i > 0 && r.cum[i - 1] <= s.along)
-                        : !isDone || (i + 1 < r.x.length && r.cum[i + 1] > s.along);
-                double dx = r.x[i] - s.x, dy = r.y[i] - s.y;
-                if (!include || Math.abs(dx) > lim || Math.abs(dy) > lim) { penDown = false; continue; }
-                float sx = (float) (cx + (dx * cos - dy * sin) * scale);
-                float sy = (float) (cy - (dx * sin + dy * cos) * scale);
-                if (penDown) path.lineTo(sx, sy); else { path.moveTo(sx, sy); penDown = true; }
+        // Drawn segment by segment, so long straight legs that cross the screen (with both ends
+        // off-screen) still show.
+        path.reset();
+        path2.reset();
+        int si = r.segmentAt(s.along);
+        double[] here = r.pointAt(s.along);
+        for (int i = 0; i + 1 < r.x.length; i++) {
+            if (i < si) segment(path, r.x[i], r.y[i], r.x[i + 1], r.y[i + 1], s, cx, cy, cos, sin, scale, lim);
+            else if (i > si) segment(path2, r.x[i], r.y[i], r.x[i + 1], r.y[i + 1], s, cx, cy, cos, sin, scale, lim);
+            else {
+                segment(path, r.x[i], r.y[i], here[0], here[1], s, cx, cy, cos, sin, scale, lim);
+                segment(path2, here[0], here[1], r.x[i + 1], r.y[i + 1], s, cx, cy, cos, sin, scale, lim);
             }
-            c.drawPath(path, pass == 0 ? done : ahead);
         }
+        c.drawPath(path, done);
+        c.drawPath(path2, ahead);
 
         // Upcoming turns.
         float dotR = getResources().getDisplayMetrics().density * 4;

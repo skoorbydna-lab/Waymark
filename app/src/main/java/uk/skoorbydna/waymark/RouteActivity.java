@@ -55,8 +55,10 @@ public class RouteActivity extends Activity implements NavService.Listener {
     // Bottom sheet.
     private TextView title, subtitle;
     private LinearLayout overview, live;
-    private TextView sTime, sDist, sSpeed, sLeft, sEta, sClimb, oDist, oUp, oDown;
-    private TextView sSpeedLabel;
+    private TextView oDist, oUp, oDown;
+    private TextView[] liveValues = new TextView[0];
+    private String[] liveFields = new String[0];
+    private String liveKey = "";
     private Button startBtn, modeBtn, followBtn, profileBtn;
     private ElevationView profile;
     private Marker probe;
@@ -212,16 +214,7 @@ public class RouteActivity extends Activity implements NavService.Listener {
 
         live = new LinearLayout(this);
         live.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout r1 = new LinearLayout(this), r2 = new LinearLayout(this);
-        sTime = Ui.stat(r1, "Time");
-        sDist = Ui.stat(r1, "Distance");
-        sSpeed = Ui.stat(r1, "Speed");
-        sSpeedLabel = (TextView) ((LinearLayout) sSpeed.getParent()).getChildAt(0);
-        sLeft = Ui.stat(r2, "To go");
-        sEta = Ui.stat(r2, "Arrive");
-        sClimb = Ui.stat(r2, "Climb left");
-        live.addView(r1);
-        live.addView(r2);
+        buildLive();
         sheet.addView(live);
 
         LinearLayout buttons = new LinearLayout(this);
@@ -438,25 +431,37 @@ public class RouteActivity extends Activity implements NavService.Listener {
         });
     }
 
+    /** Builds the stats grid from the fields chosen in Settings (1–6, bigger text for fewer). */
+    private void buildLive() {
+        int size = prefs.getInt("phoneGrid", 6);
+        String mode = prefs.getString("mode", "walk");
+        String[] f = uk.skoorbydna.waymark.core.Fields.parse(prefs.getString("phoneFields", ""), size, mode);
+        String key = size + ":" + uk.skoorbydna.waymark.core.Fields.join(f);
+        if (key.equals(liveKey)) return;
+        liveKey = key;
+        live.removeAllViews();
+        int perRow = size <= 3 ? size : size == 4 ? 2 : 3;
+        float sp = size == 1 ? 40 : size == 2 ? 32 : size == 3 ? 26 : size == 4 ? 28 : 22;
+        liveFields = f;
+        liveValues = new TextView[f.length];
+        LinearLayout row = null;
+        for (int i = 0; i < f.length; i++) {
+            if (i % perRow == 0) { row = new LinearLayout(this); live.addView(row); }
+            liveValues[i] = Ui.stat(row, uk.skoorbydna.waymark.core.Fields.label(f[i]));
+            liveValues[i].setTextSize(sp);
+            if ("togo".equals(f[i]) || "nextturn".equals(f[i])) liveValues[i].setTextColor(Ui.ACCENT);
+        }
+    }
+
     private void updateStats() {
-        if (!navigating() || sTime == null) return;
+        if (!navigating() || liveValues.length == 0) return;
         Navigator n = NavService.nav;
         Stats st = NavService.stats;
         if (n == null || st == null) return;
-        Navigator.State s = n.state();
         long now = System.currentTimeMillis();
-        sTime.setText(Units.duration(st.elapsed(now)));
-        sDist.setText(Route.formatDistance(st.distance));
-        if (n.mode() == Navigator.Mode.RUN) {
-            sSpeedLabel.setText("PACE");
-            sSpeed.setText(Units.pace(st.speed));
-        } else {
-            sSpeedLabel.setText("SPEED");
-            sSpeed.setText(Units.speed(st.speed));
+        for (int i = 0; i < liveValues.length; i++) {
+            liveValues[i].setText(uk.skoorbydna.waymark.core.Fields.value(liveFields[i], n, st, now));
         }
-        sLeft.setText(Route.formatDistance(s.remaining));
-        sEta.setText(new SimpleDateFormat("HH:mm", Locale.UK).format(new Date(now + st.etaMs(s.remaining, n.typicalSpeed()))));
-        sClimb.setText(Units.height(route.climbLeft(s.along)));
     }
 
     private GeoPoint toGeo(double x, double y) {
@@ -491,6 +496,7 @@ public class RouteActivity extends Activity implements NavService.Listener {
             map.onResume();
             MapStyles.apply(this, map); // settings may have changed
             labels();
+            buildLive();
             ticker.post(tick);
         }
         NavService.listener = this;
