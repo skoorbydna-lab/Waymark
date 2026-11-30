@@ -56,9 +56,7 @@ public class RouteActivity extends Activity implements NavService.Listener {
     private TextView title, subtitle;
     private LinearLayout overview, live;
     private TextView oDist, oUp, oDown;
-    private TextView[] liveValues = new TextView[0];
-    private String[] liveFields = new String[0];
-    private String liveKey = "";
+
     private Button startBtn, modeBtn, followBtn, profileBtn;
     private ElevationView profile;
     private Marker probe;
@@ -431,37 +429,16 @@ public class RouteActivity extends Activity implements NavService.Listener {
         });
     }
 
-    /** Builds the stats grid from the fields chosen in Settings (1–6, bigger text for fewer). */
+    private DataGrid grid;
+
     private void buildLive() {
-        int size = prefs.getInt("phoneGrid", 6);
-        String mode = prefs.getString("mode", "walk");
-        String[] f = uk.skoorbydna.waymark.core.Fields.parse(prefs.getString("phoneFields", ""), size, mode);
-        String key = size + ":" + uk.skoorbydna.waymark.core.Fields.join(f);
-        if (key.equals(liveKey)) return;
-        liveKey = key;
-        live.removeAllViews();
-        int perRow = size <= 3 ? size : size == 4 ? 2 : 3;
-        float sp = size == 1 ? 40 : size == 2 ? 32 : size == 3 ? 26 : size == 4 ? 28 : 22;
-        liveFields = f;
-        liveValues = new TextView[f.length];
-        LinearLayout row = null;
-        for (int i = 0; i < f.length; i++) {
-            if (i % perRow == 0) { row = new LinearLayout(this); live.addView(row); }
-            liveValues[i] = Ui.stat(row, uk.skoorbydna.waymark.core.Fields.label(f[i]));
-            liveValues[i].setTextSize(sp);
-            if ("togo".equals(f[i]) || "nextturn".equals(f[i])) liveValues[i].setTextColor(Ui.ACCENT);
-        }
+        if (grid == null) grid = new DataGrid(this, live);
+        grid.build();
     }
 
     private void updateStats() {
-        if (!navigating() || liveValues.length == 0) return;
-        Navigator n = NavService.nav;
-        Stats st = NavService.stats;
-        if (n == null || st == null) return;
-        long now = System.currentTimeMillis();
-        for (int i = 0; i < liveValues.length; i++) {
-            liveValues[i].setText(uk.skoorbydna.waymark.core.Fields.value(liveFields[i], n, st, now));
-        }
+        if (!navigating() || grid == null) return;
+        grid.update(NavService.nav, NavService.stats);
     }
 
     private GeoPoint toGeo(double x, double y) {

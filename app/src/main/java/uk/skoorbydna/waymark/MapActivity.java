@@ -54,7 +54,7 @@ import uk.skoorbydna.waymark.core.Route;
  * A plain map (no route) showing where you are, which can also plan a new route:
  * tap the map to add points, and each leg is snapped to footpaths and tracks.
  */
-public class MapActivity extends Activity {
+public class MapActivity extends Activity implements NavService.Listener {
 
     private SharedPreferences prefs;
     private MapView map;
@@ -87,7 +87,7 @@ public class MapActivity extends Activity {
         @Override
         public void onLocationResult(LocationResult res) {
             Location l = res.getLastLocation();
-            if (l == null) return;
+            if (l == null || recording()) return;
             lastFix = new GeoPoint(l.getLatitude(), l.getLongitude());
             me.setPosition(lastFix);
             me.setEnabled(true);
@@ -157,6 +157,16 @@ public class MapActivity extends Activity {
             return true;
         });
         map.getOverlays().add(line);
+        trackLine = new Polyline(map);
+        trackLine.getOutlinePaint().setColor(Ui.BLUE);
+        trackLine.getOutlinePaint().setStrokeWidth(dp(5));
+        trackLine.getOutlinePaint().setStrokeCap(Paint.Cap.ROUND);
+        trackLine.setInfoWindow(null);
+        map.getOverlays().add(trackLine);
+        map.setOnTouchListener((v, e) -> {
+            if (e.getAction() == android.view.MotionEvent.ACTION_MOVE) follow = false;
+            return false;
+        });
 
         me = dot(new GeoPoint(0.0, 0.0), 0xFF1565C0, 9);
         me.setEnabled(false);
@@ -187,7 +197,8 @@ public class MapActivity extends Activity {
 
         browseRow = new LinearLayout(this);
         Button plan = btn(browseRow, "Plan here");
-        Button centre = btn(browseRow, "Centre on me");
+        Button recBtn = Ui.rowButton(browseRow, "\u25CF Record", Ui.DANGER);
+        Button centre = btn(browseRow, "Centre");
         styleBtn = btn(browseRow, "");
         planRow1 = new LinearLayout(this);
         Button undo = btn(planRow1, "Undo");
@@ -197,10 +208,34 @@ public class MapActivity extends Activity {
         Button clear = btn(planRow2, "Clear");
         Button save = btn(planRow2, "Save route");
         Button done = btn(planRow2, "Close");
+        recPanel = new LinearLayout(this);
+        recPanel.setOrientation(LinearLayout.VERTICAL);
+        recGridBox = new LinearLayout(this);
+        recPanel.addView(recGridBox);
+        LinearLayout recRow = new LinearLayout(this);
+        Button stopRec = Ui.rowButton(recRow, "\u25A0 Stop & save", Ui.DANGER);
+        Button dataBtn = Ui.rowButton(recRow, "\u25A6 Data", Ui.SECONDARY);
+        Button centre2 = Ui.rowButton(recRow, "Centre", Ui.SECONDARY);
+        recPanel.addView(recRow);
+        recGrid = new DataGrid(this, recGridBox);
+        recGrid.build();
+        stopRec.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("Stop recording?")
+                .setMessage("The track is saved to your routes list.")
+                .setPositiveButton("Stop & save", (d, w) -> {
+                    NavService.stop(this);
+                    v.postDelayed(this::onNavUpdate, 400);
+                    Toast.makeText(this, "Saved to Routes", Toast.LENGTH_LONG).show();
+                })
+                .setNegativeButton("Keep going", null).show());
+        dataBtn.setOnClickListener(v -> recGrid.edit());
+        centre2.setOnClickListener(v -> { follow = true; onNavUpdate(); });
+        recBtn.setOnClickListener(v -> startRecording());
         selRow = new LinearLayout(this);
         Button del = btn(selRow, "Delete point");
         Button desel = btn(selRow, "Cancel");
         panel.addView(browseRow);
+        panel.addView(recPanel);
         panel.addView(selRow);
         panel.addView(planRow1);
         panel.addView(planRow2);
@@ -263,6 +298,76 @@ public class MapActivity extends Activity {
 
     private int navBarIndex;
     private CompassButton compass;
+    private LinearLayout recPanel, recGridBox;
+    private DataGrid recGrid;
+    private Polyline trackLine;
+    private int trackShown;
+    private boolean follow = true;
+    private final android.os.Handler ticker = new android.os.Handler(Looper.getMainLooper());
+    private final Runnable tick = new Runnable() {
+        @Override
+        public void run() {
+            if (recording()) recGrid.update(null, NavService.stats);
+            ticker.postDelayed(this, 1000);
+        }
+    };
+
+    private static boolean recording() { return NavService.active && NavService.running == null; }
+
+    private void startRecording() {
+        if (NavService.active) {
+            Toast.makeText(this, NavService.running != null ? "Stop the route you're following first" : "Already recording", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            wantRecord = true;
+            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION,
+                    "android.permission.POST_NOTIFICATIONS"}, 3);
+            return;
+        }
+        if (flp != null) flp.removeLocationUpdates(cb); // the recording service takes over the GPS
+        NavService.start(this, null, prefs.getString("mode", "walk"), false);
+        planning = false;
+        follow = true;
+        trackShown = 0;
+        trackPts.clear();
+        refresh();
+        map.postDelayed(this::onNavUpdate, 400);
+    }
+
+    private boolean wantRecord;
+    private final List<GeoPoint> trackPts = new ArrayList<>();
+
+    @Override
+    public void onNavUpdate() {
+        runOnUiThread(() -> {
+            if (info == null) return;
+            refresh();
+            if (!recording()) return;
+            uk.skoorbydna.waymark.core.Track t = NavService.track;
+            int n = t.size();
+            if (n < trackShown) { trackPts.clear(); trackShown = 0; }
+            for (int i = trackShown; i < n; i++) trackPts.add(new GeoPoint(t.lat(i), t.lon(i)));
+            trackShown = n;
+            trackLine.setPoints(trackPts);
+            recGrid.update(null, NavService.stats);
+            if (NavService.hasFix) {
+                GeoPoint g = new GeoPoint(NavService.lastLat, NavService.lastLon);
+                lastFix = g;
+                me.setPosition(g);
+                me.setEnabled(true);
+                if (!centred) { centred = true; map.getController().setZoom(16.0); }
+                if (follow) map.getController().animateTo(g);
+                uk.skoorbydna.waymark.core.Stats st = NavService.stats;
+                if (follow && compass.autoRotate() && st != null && !Double.isNaN(st.heading)) {
+                    float target = (float) -st.heading;
+                    float diff = Math.abs(((target - map.getMapOrientation()) % 360 + 540) % 360 - 180);
+                    if (diff > 8) { map.setMapOrientation(target); compass.invalidate(); }
+                }
+            }
+            map.invalidate();
+        });
+    }
 
     @Override
     protected void onNewIntent(Intent intent) {
@@ -273,6 +378,7 @@ public class MapActivity extends Activity {
         root.removeViewAt(navBarIndex);
         root.addView(NavBar.bar(this, planning ? NavBar.PLAN : NavBar.MAP), navBarIndex);
         refresh();
+        if (intent.getBooleanExtra("record", false)) { intent.removeExtra("record"); startRecording(); }
     }
 
     private int defaultProfile() {
@@ -280,12 +386,22 @@ public class MapActivity extends Activity {
     }
 
     private void refresh() {
-        browseRow.setVisibility(planning ? android.view.View.GONE : android.view.View.VISIBLE);
+        boolean rec = recording();
+        if (rec) planning = false;
+        recPanel.setVisibility(rec ? android.view.View.VISIBLE : android.view.View.GONE);
+        browseRow.setVisibility(planning || rec ? android.view.View.GONE : android.view.View.VISIBLE);
         planRow1.setVisibility(planning ? android.view.View.VISIBLE : android.view.View.GONE);
         planRow2.setVisibility(planning ? android.view.View.VISIBLE : android.view.View.GONE);
         selRow.setVisibility(planning && selected >= 0 ? android.view.View.VISIBLE : android.view.View.GONE);
         snapBtn.setText(PROFILE_NAMES[prefs.getInt("profile", defaultProfile())]);
         styleBtn.setText(MapStyles.NAMES[MapStyles.style(this)]);
+        if (rec) {
+            info.setText(NavService.hasFix ? "\u25CF Recording – " + uk.skoorbydna.waymark.core.Navigator.modeLabel(prefs.getString("mode", "walk"))
+                    : "\u25CF Recording – waiting for GPS…");
+            info.setTextColor(Ui.RED);
+            return;
+        }
+        info.setTextColor(Ui.TEXT);
         if (!planning) {
             info.setText(lastFix == null ? "Map – finding you…" : "Map");
             return;
@@ -673,6 +789,17 @@ public class MapActivity extends Activity {
         MapStyles.apply(this, map);
         attrib.setText(MapStyles.attribution(this));
         if (styleBtn != null) refresh();
+        NavService.listener = this;
+        NavService.uiVisible = true;
+        NavService.refreshRate();
+        recGrid.build();
+        ticker.post(tick);
+        if (recording()) { onNavUpdate(); return; } // the recording service supplies the GPS
+        if (getIntent().getBooleanExtra("record", false)) {
+            getIntent().removeExtra("record");
+            startRecording();
+            return;
+        }
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, 2);
             return;
@@ -691,11 +818,17 @@ public class MapActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
         super.onRequestPermissionsResult(req, perms, res);
-        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) startGps();
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+            if (wantRecord) { wantRecord = false; startRecording(); } else startGps();
+        }
     }
 
     @Override
     protected void onPause() {
+        ticker.removeCallbacks(tick);
+        NavService.uiVisible = false;
+        NavService.refreshRate();
+        if (NavService.listener == this) NavService.listener = null;
         if (flp != null) flp.removeLocationUpdates(cb);
         map.onPause();
         super.onPause();

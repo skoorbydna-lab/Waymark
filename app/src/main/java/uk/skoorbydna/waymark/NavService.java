@@ -33,6 +33,7 @@ import java.util.Locale;
 import uk.skoorbydna.waymark.core.Navigator;
 import uk.skoorbydna.waymark.core.Route;
 import uk.skoorbydna.waymark.core.Stats;
+import uk.skoorbydna.waymark.core.Track;
 import uk.skoorbydna.waymark.core.Units;
 
 /** Follows the route in the background, with voice and vibration alerts. */
@@ -47,15 +48,22 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
     /** True while the route screen is on show: GPS then runs every second for smooth movement and rotation. */
     static volatile boolean uiVisible;
     private static volatile NavService instance;
+    /** True while following a route or recording without one. */
+    static volatile boolean active, hasFix;
+    static volatile Track track = new Track();
+    static volatile double lastLat, lastLon;
+    private String modeName = "walk";
 
     /** Re-applies the GPS rate (called when the route screen appears or goes away). */
     static void refreshRate() {
         NavService s = instance;
-        if (s != null && s.flp != null && nav != null) s.request(s.rate(nav.state()));
+        if (s != null && s.flp != null && active) s.request(s.rate(nav != null ? nav.state() : null));
     }
 
     private long rate(Navigator.State s) {
-        return uiVisible ? 1000 : Math.min(s.intervalMs, 5000);
+        if (uiVisible) return 1000;
+        if (s == null) return "bike".equals(modeName) ? 2000 : 3000; // recording without a route
+        return Math.min(s.intervalMs, 5000);
     }
 
     private static final String CH = "nav";
@@ -84,17 +92,22 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
             return START_NOT_STICKY;
         }
         String id = intent.getStringExtra("id");
-        Route r;
-        try {
-            r = RouteStore.load(this, id);
-        } catch (Exception e) {
-            stopSelf();
-            return START_NOT_STICKY;
+        Route r = null;
+        if (id != null) {
+            try {
+                r = RouteStore.load(this, id);
+            } catch (Exception e) {
+                id = null; // route gone: just record
+            }
         }
-        Navigator.Mode mode = Navigator.parseMode(intent.getStringExtra("mode"));
+        modeName = intent.getStringExtra("mode") == null ? "walk" : intent.getStringExtra("mode");
+        Navigator.Mode mode = Navigator.parseMode(modeName);
         voice = intent.getBooleanExtra("voice", true);
-        nav = new Navigator(r, mode, false, true);
+        nav = r == null ? null : new Navigator(r, mode, false, true);
         stats = new Stats();
+        track = new Track();
+        hasFix = false;
+        active = true;
         running = id;
 
         NotificationManager nm = getSystemService(NotificationManager.class);
@@ -117,7 +130,7 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
         }
         interval = -1;
         instance = this;
-        request(rate(nav.state()));
+        request(rate(nav != null ? nav.state() : null));
         notifyListener();
         return START_NOT_STICKY;
     }
@@ -134,11 +147,28 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
     }
 
     private void onFix(Location l) {
-        Navigator n = nav;
-        if (n == null) return;
+        if (!active) return;
+        if (l.hasAccuracy() && l.getAccuracy() > 100) return;
         stats.add(l.getLatitude(), l.getLongitude(), l.getTime(),
                 l.hasSpeed() ? l.getSpeed() : Float.NaN, l.hasBearing() ? l.getBearing() : Float.NaN,
                 l.hasAccuracy() ? l.getAccuracy() : Float.NaN);
+        if (l.hasAltitude()) stats.altitude = l.getAltitude();
+        track.add(l.getLatitude(), l.getLongitude(), l.hasAltitude() ? (float) l.getAltitude() : Float.NaN, l.getTime());
+        lastLat = l.getLatitude();
+        lastLon = l.getLongitude();
+        hasFix = true;
+        Navigator n = nav;
+        if (n == null) {
+            String t = "Recording · " + Route.formatDistance(stats.distance) + " · "
+                    + Units.duration(stats.elapsed(System.currentTimeMillis()));
+            if (!t.equals(lastNote)) {
+                lastNote = t;
+                getSystemService(NotificationManager.class).notify(NOTE_ID, note(t));
+            }
+            notifyListener();
+            request(rate(null));
+            return;
+        }
         List<Navigator.Event> evs = new ArrayList<>();
         Navigator.State s = n.update(l.getLatitude(), l.getLongitude(),
                 l.hasAccuracy() ? l.getAccuracy() : Float.NaN, l.getTime(), evs);
@@ -191,14 +221,15 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
     }
 
     private Notification note(String text) {
-        Intent open = new Intent(this, RouteActivity.class).putExtra("id", running);
+        Intent open = running != null ? new Intent(this, RouteActivity.class).putExtra("id", running)
+                : new Intent(this, MapActivity.class).putExtra("plan", false);
         PendingIntent pi = PendingIntent.getActivity(this, 0, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Intent stop = new Intent(this, NavService.class).setAction("stop");
         PendingIntent ps = PendingIntent.getService(this, 1, stop, PendingIntent.FLAG_IMMUTABLE);
         return new NotificationCompat.Builder(this, CH)
                 .setSmallIcon(R.drawable.ic_walk)
-                .setContentTitle(nav != null ? nav.route.name : "Waymark")
+                .setContentTitle(nav != null ? nav.route.name : Navigator.modeLabel(modeName) + " – recording")
                 .setContentText(text)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -215,11 +246,34 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
     private void shutdown() {
         if (flp != null && cb != null) flp.removeLocationUpdates(cb);
         flp = null;
+        if (active) saveTrack();
+        active = false;
         running = null;
         nav = null;
         notifyListener();
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
         stopSelf();
+    }
+
+    /** Saves the recorded track as GPX and adds it to the routes list. */
+    private void saveTrack() {
+        final Track t = track;
+        final Stats st = stats;
+        if (t == null || t.size() < 2 || st.distance < 30) return;
+        String when = new java.text.SimpleDateFormat("d MMM HH:mm", Locale.UK).format(new java.util.Date());
+        final String name = (nav != null ? nav.route.name + " – " : Navigator.modeLabel(modeName) + " ") + when;
+        final String type = "bike".equals(modeName) ? "cycling" : "run".equals(modeName) ? "running" : "walking";
+        final Context app = getApplicationContext();
+        new Thread(() -> {
+            try {
+                byte[] gpx = t.toGpx(name, type).getBytes("UTF-8");
+                java.io.File dir = new java.io.File(app.getFilesDir(), "tracks");
+                dir.mkdirs();
+                String id = "p" + Long.toString(System.currentTimeMillis(), 36);
+                try (java.io.FileOutputStream o = new java.io.FileOutputStream(new java.io.File(dir, id + ".gpx"))) { o.write(gpx); }
+                RouteStore.save(app, Route.parseGpx(new java.io.ByteArrayInputStream(gpx), name));
+            } catch (Exception ignored) { }
+        }).start();
     }
 
     @Override
@@ -235,6 +289,8 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
         if (instance == this) instance = null;
         if (flp != null && cb != null) flp.removeLocationUpdates(cb);
         if (tts != null) tts.shutdown();
+        if (active) saveTrack();
+        active = false;
         running = null;
         nav = null;
         super.onDestroy();

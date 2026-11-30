@@ -38,6 +38,8 @@ public class MainActivity extends Activity {
         LinearLayout actions = new LinearLayout(this);
         Button imp = Ui.rowButton(actions, "Import GPX", Ui.SECONDARY);
         Button plan = Ui.rowButton(actions, "Plan a route", Ui.PRIMARY);
+        Button rec = Ui.rowButton(actions, "\u25CF Record", Ui.DANGER);
+        rec.setOnClickListener(v -> startActivity(new Intent(this, MapActivity.class).putExtra("plan", false).putExtra("record", true)));
         imp.setOnClickListener(v -> {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
@@ -130,9 +132,12 @@ public class MainActivity extends Activity {
     private void refresh() {
         list.removeAllViews();
         final String running = NavService.running;
-        if (running != null) {
-            Button back = Ui.button(this, "\u25CF  Navigating – tap to return", Ui.PRIMARY);
-            back.setOnClickListener(v -> startActivity(new Intent(this, RouteActivity.class).putExtra("id", running)));
+        if (NavService.active) {
+            Button back = Ui.button(this, running != null ? "\u25CF  Navigating – tap to return" : "\u25CF  Recording – tap to return", Ui.PRIMARY);
+            back.setOnClickListener(v -> {
+                if (running != null) startActivity(new Intent(this, RouteActivity.class).putExtra("id", running));
+                else NavBar.go(this, NavBar.MAP);
+            });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
             lp.bottomMargin = dp(10);
             list.addView(back, lp);
