@@ -18,8 +18,6 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import org.osmdroid.config.Configuration;
-import org.osmdroid.config.IConfigurationProvider;
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory;
 import org.osmdroid.util.BoundingBox;
 import org.osmdroid.util.GeoPoint;
@@ -27,7 +25,6 @@ import org.osmdroid.views.MapView;
 import org.osmdroid.views.overlay.Marker;
 import org.osmdroid.views.overlay.Polyline;
 
-import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -60,15 +57,7 @@ public class RouteActivity extends Activity implements NavService.Listener {
         }
         setTitle(route.name);
 
-        // Map tiles are cached on the phone (up to ~600 MB), so areas you've viewed work offline.
-        IConfigurationProvider cfg = Configuration.getInstance();
-        cfg.load(this, prefs);
-        cfg.setUserAgentValue(getPackageName());
-        File base = new File(getFilesDir(), "osmdroid");
-        cfg.setOsmdroidBasePath(base);
-        cfg.setOsmdroidTileCache(new File(base, "tiles"));
-        cfg.setTileFileSystemCacheMaxBytes(600L * 1024 * 1024);
-        cfg.setTileFileSystemCacheTrimBytes(500L * 1024 * 1024);
+        MapSetup.init(this);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);

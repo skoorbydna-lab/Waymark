@@ -154,6 +154,6 @@ public class NavView extends View {
         c.drawText(sub, cx, h * 0.28f, smallText);
         c.drawText(Route.formatDistance(s.remaining) + " to go", cx, h * 0.86f, smallText);
         smallText.setTextSize(w * 0.05f);
-        c.drawText((int) radius + " m · GPS " + NavService.currentInterval / 1000 + "s", cx, h * 0.93f, smallText);
+        c.drawText("\u25BE map · GPS " + NavService.currentInterval / 1000 + "s", cx, h * 0.93f, smallText);
     }
 }

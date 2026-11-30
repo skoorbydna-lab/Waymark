@@ -61,6 +61,10 @@ final class RouteStore {
             if (in == null) throw new IOException("Couldn't open the file");
             r = Route.parseGpx(in, fallback);
         }
+        return save(c, r);
+    }
+
+    static String save(Context c, Route r) throws IOException {
         String id = "r" + Long.toString(System.currentTimeMillis(), 36);
         try (FileOutputStream o = new FileOutputStream(new File(dir(c), id + ".wpm"))) {
             o.write(r.toBytes());

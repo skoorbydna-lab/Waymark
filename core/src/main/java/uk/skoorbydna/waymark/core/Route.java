@@ -188,6 +188,11 @@ public final class Route {
     private static double[] trim(double[] a, int n) { double[] r = new double[n]; System.arraycopy(a, 0, r, 0, n); return r; }
     private static float[] trim(float[] a, int n) { float[] r = new float[n]; System.arraycopy(a, 0, r, 0, n); return r; }
 
+    /** Builds a route from points (e.g. one drawn on the phone), tidied the same way as an imported GPX. */
+    public static Route fromPoints(String name, double[] la, double[] lo, float[] el) {
+        return simplified(name, la, lo, el, 2.0);
+    }
+
     /** Drops duplicate points and simplifies (Douglas–Peucker) with the given tolerance in metres. */
     static Route simplified(String name, double[] la, double[] lo, float[] el, double tol) {
         Route raw = new Route(name, la, lo, el);

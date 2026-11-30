@@ -29,6 +29,7 @@ public class MainActivity extends Activity implements NavService.Listener {
     private LinearLayout list;
     private NavView navView;
     private String pendingId;
+    private float lastTouchY;
 
     static void routesChanged() {
         MainActivity a = current;
@@ -49,7 +50,12 @@ public class MainActivity extends Activity implements NavService.Listener {
         listScreen.addView(list);
 
         navView = new NavView(this);
-        navView.setOnClickListener(v -> navView.cycleZoom());
+        // Tap the bottom of the screen for the map, anywhere else to change zoom.
+        navView.setOnTouchListener((v, e) -> { lastTouchY = e.getY(); return false; });
+        navView.setOnClickListener(v -> {
+            if (lastTouchY > v.getHeight() * 0.78f) startActivity(new android.content.Intent(this, MapActivity.class));
+            else navView.cycleZoom();
+        });
         navView.setOnLongClickListener(v -> {
             new AlertDialog.Builder(this)
                     .setMessage("Stop navigation?")
@@ -99,6 +105,10 @@ public class MainActivity extends Activity implements NavService.Listener {
         title.setGravity(Gravity.CENTER);
         list.addView(title);
 
+        Button mapBtn = button("Map", 0xFF1565C0);
+        mapBtn.setOnClickListener(v -> startActivity(new android.content.Intent(this, MapActivity.class)));
+        list.addView(mapBtn);
+
         List<String> ids = RouteFiles.ids(this);
         if (ids.isEmpty()) {
             TextView t = text("No routes yet.\nOn your phone, open a route and tap “Send to watch”.", 13, 0xFFBBBBBB);
@@ -133,7 +143,7 @@ public class MainActivity extends Activity implements NavService.Listener {
         list.addView(saver);
         list.addView(turns);
 
-        TextView help = text("Buzzes: 2 = left, 3 = right, 4 = turn around, long = off route, 1 = back on route.\nTap the map to zoom, long-press to stop.", 11, 0xFF999999);
+        TextView help = text("Buzzes: 2 = left, 3 = right, 4 = turn around, long = off route, 1 = back on route.\nWhile navigating: tap to zoom, tap the bottom for the map, long-press to stop.", 11, 0xFF999999);
         help.setGravity(Gravity.CENTER);
         help.setPadding(0, dp(8), 0, 0);
         list.addView(help);
