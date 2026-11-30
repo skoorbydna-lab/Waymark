@@ -12,6 +12,7 @@ import uk.skoorbydna.waymark.core.Fields;
 import uk.skoorbydna.waymark.core.Navigator;
 import uk.skoorbydna.waymark.core.Route;
 import uk.skoorbydna.waymark.core.Stats;
+import uk.skoorbydna.waymark.core.Track;
 import uk.skoorbydna.waymark.core.Units;
 import uk.skoorbydna.waymark.core.Turn;
 
@@ -21,8 +22,8 @@ import uk.skoorbydna.waymark.core.Turn;
  */
 public class NavView extends View {
 
-    private static final int[] RADII = {150, 300, 600, 1200};
-    private int zoom = 1;
+    private static final int[] RADII = {40, 75, 150, 300, 600, 1200, 2500};
+    private int zoom = 3;
     private boolean mapMode;
     private final Paint band = new Paint();
 
@@ -42,9 +43,8 @@ public class NavView extends View {
     /** Direction the view is turned to (degrees), or 0 for north up. */
     public double viewHeading() {
         Navigator n = NavService.nav;
-        if (n == null) return 0;
         Stats st0 = NavService.stats;
-        double hdg = st0 != null && !Double.isNaN(st0.heading) ? st0.heading : n.state().heading;
+        double hdg = st0 != null && !Double.isNaN(st0.heading) ? st0.heading : n != null ? n.state().heading : Double.NaN;
         boolean rotate = getContext().getSharedPreferences("waymark", Context.MODE_PRIVATE).getBoolean("rotate", true);
         return Double.isNaN(hdg) || !rotate ? 0 : hdg;
     }
@@ -113,7 +113,7 @@ public class NavView extends View {
 
     /** Tap: route → stats → height profile → route. */
     public void toggleStats() {
-        page = (page + 1) % 3;
+        page = (page + 1) % (NavService.nav == null ? 2 : 3); // no height page when just recording
         invalidate();
     }
 
@@ -225,14 +225,74 @@ public class NavView extends View {
     }
 
 
+    private final Path trackPath = new Path();
+
+    /** Recording without a route: the path walked so far, and where you are. */
+    private void drawRecording(Canvas c, int w, int h) {
+        if (mapMode && page != 0) c.drawColor(Color.BLACK);
+        if (page == 1) {
+            drawStats(c, null, null, w, h);
+            return;
+        }
+        Track t = NavService.track;
+        Stats st = NavService.stats;
+        if (!NavService.hasFix || t == null || t.size() == 0) {
+            bigText.setColor(Color.WHITE);
+            c.drawText("Waiting for GPS…", w / 2f, h * 0.45f, bigText);
+            c.drawText("Recording starts with the first fix", w / 2f, h * 0.58f, smallText);
+            return;
+        }
+        float cx = w / 2f, cy = h * centreY();
+        double scale = (w * 0.45) / RADII[zoom];
+        double hd = Math.toRadians(viewHeading());
+        double cos = Math.cos(hd), sin = Math.sin(hd);
+        double[] me0 = t.project(NavService.lastLat, NavService.lastLon);
+        trackPath.reset();
+        int n = t.size();
+        for (int i = 0; i < n; i++) {
+            double dx = t.x(i) - me0[0], dy = t.y(i) - me0[1];
+            float sx = (float) (cx + (dx * cos - dy * sin) * scale), sy = (float) (cy - (dx * sin + dy * cos) * scale);
+            if (i == 0) trackPath.moveTo(sx, sy); else trackPath.lineTo(sx, sy);
+        }
+        if (mapMode) {
+            casing.set(ahead);
+            casing.setColor(0xCC000000);
+            casing.setStrokeWidth(ahead.getStrokeWidth() * 1.8f);
+            c.drawPath(trackPath, casing);
+        }
+        c.drawPath(trackPath, ahead);
+        float a = w * 0.045f;
+        tri.reset();
+        tri.moveTo(cx, cy - a * 1.4f);
+        tri.lineTo(cx + a, cy + a);
+        tri.lineTo(cx, cy + a * 0.4f);
+        tri.lineTo(cx - a, cy + a);
+        tri.close();
+        c.drawPath(tri, me);
+        if (mapMode) {
+            band.setColor(0xB0000000);
+            c.drawRect(0, 0, w, h * 0.31f, band);
+            c.drawRect(0, h * 0.8f, w, h, band);
+        }
+        bigText.setColor(Color.WHITE);
+        c.drawText(Route.formatDistance(st.distance), cx, h * 0.20f, bigText);
+        c.drawText("\u25CF REC  " + Units.duration(st.elapsed(System.currentTimeMillis())), cx, h * 0.28f, smallText);
+        smallText.setTextSize(w * 0.05f);
+        c.drawText("\u25BE map · GPS " + NavService.currentInterval / 1000 + "s", cx, h * 0.93f, smallText);
+    }
+
     @Override
     protected void onDraw(Canvas c) {
         int w = getWidth(), h = getHeight();
         bigText.setTextSize(w * 0.11f);
         smallText.setTextSize(w * 0.065f);
         Navigator n = NavService.nav;
-        if (n == null) {
+        if (!NavService.active) {
             c.drawText("Not navigating", w / 2f, h / 2f, smallText);
+            return;
+        }
+        if (n == null) {
+            drawRecording(c, w, h);
             return;
         }
         Navigator.State s = n.state();

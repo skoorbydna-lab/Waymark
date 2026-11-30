@@ -55,7 +55,21 @@ public final class Fields {
         return b.toString();
     }
 
+    /** n may be null when recording without a route: route-based fields then show "–". */
     public static String value(String id, Navigator n, Stats st, long now) {
+        switch (id) {
+            case "time": return Units.duration(st.elapsed(now));
+            case "moving": return Units.duration(st.movingMs);
+            case "distance": return Units.distance(st.distance);
+            case "speed": return Units.speed(st.speed);
+            case "avgspeed": return Units.speed(st.avgSpeed());
+            case "pace": return Units.pace(st.speed);
+            case "avgpace": return Units.pace(st.avgSpeed());
+            case "clock": return new SimpleDateFormat("HH:mm", Locale.UK).format(new Date(now));
+            case "height": if (n == null) return Double.isNaN(st.altitude) ? "–" : Units.height(st.altitude);
+            default: break;
+        }
+        if (n == null) return "–";
         Navigator.State s = n.state();
         Route r = n.route;
         switch (id) {
@@ -73,7 +87,8 @@ public final class Fields {
             case "climbdone": return Units.height(r.climbTo[r.segmentAt(s.along)]);
             case "height": {
                 float e = r.ele[r.segmentAt(s.along)];
-                return Float.isNaN(e) ? "–" : Units.height(e);
+                if (Float.isNaN(e)) return Double.isNaN(st.altitude) ? "–" : Units.height(st.altitude);
+                return Units.height(e);
             }
             case "nextturn":
                 if (s.nextTurn == null) return "–";

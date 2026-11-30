@@ -34,6 +34,8 @@ public class MainActivity extends Activity implements NavService.Listener {
     private org.osmdroid.views.MapView navMap;
     private String pendingId;
     private float lastTouchY;
+    /** Showing the menu while an activity carries on in the background. */
+    private static boolean inMenu;
     private static String lastCrash;
 
     /** The crown zooms the navigation view. */
@@ -58,7 +60,7 @@ public class MainActivity extends Activity implements NavService.Listener {
     private final Runnable tick = new Runnable() {
         @Override
         public void run() {
-            if (navView.showingStats() && navScreen.getParent() != null) navView.invalidate();
+            if ((navView.showingStats() || NavService.nav == null) && navScreen.getParent() != null) navView.invalidate();
             ticker.postDelayed(this, 1000);
         }
     };
@@ -91,11 +93,16 @@ public class MainActivity extends Activity implements NavService.Listener {
             if (lastTouchY > v.getHeight() * 0.78f) startActivity(new android.content.Intent(this, MapActivity.class));
             else { navView.toggleStats(); syncNavMap(); }
         });
+        // Long-press: activity menu.
         navView.setOnLongClickListener(v -> {
+            String[] items = {"\u2630  Menu", "\u25A6  Data screen", "\u25CE  Map", "\u25A0  Stop & save", "Cancel"};
             new AlertDialog.Builder(this)
-                    .setMessage("Stop navigation?")
-                    .setPositiveButton("Stop", (d, w) -> NavService.stop(this))
-                    .setNegativeButton("Cancel", null)
+                    .setItems(items, (d, w) -> {
+                        if (w == 0) { inMenu = true; showList(); }
+                        else if (w == 1) startActivity(new android.content.Intent(this, DataActivity.class));
+                        else if (w == 2) startActivity(new android.content.Intent(this, MapActivity.class));
+                        else if (w == 3) NavService.stop(this);
+                    })
                     .show();
             return true;
         });
@@ -130,12 +137,13 @@ public class MainActivity extends Activity implements NavService.Listener {
     @Override
     public void onNavUpdate() {
         runOnUiThread(() -> {
-            if (NavService.nav != null) {
+            if (NavService.active && !inMenu) {
                 if (navScreen.getParent() == null) setContentView(navScreen);
                 setupNavMap();
                 syncNavMap();
                 navView.invalidate();
-            } else if (listScreen.getParent() == null || list.getChildCount() == 0) {
+            } else if (listScreen.getParent() == null || list.getChildCount() == 0 || (!NavService.active && inMenu)) {
+                if (!NavService.active) inMenu = false;
                 showList();
             }
         });
@@ -148,6 +156,7 @@ public class MainActivity extends Activity implements NavService.Listener {
             MapSetup.init(this);
             navMap = new org.osmdroid.views.MapView(this);
             navMap.setTilesScaledToDpi(true);
+            navMap.setMaxZoomLevel(21.0);
             navMap.setMultiTouchControls(false);
             navMap.getZoomController().setVisibility(org.osmdroid.views.CustomZoomButtonsController.Visibility.NEVER);
             navMap.setOnTouchListener((v, e) -> true); // touches go to the route view on top
@@ -165,29 +174,38 @@ public class MainActivity extends Activity implements NavService.Listener {
 
     /** Moves, turns and zooms the map so it lines up exactly with the route drawn on top. */
     private void syncNavMap() {
-        uk.skoorbydna.waymark.core.Navigator n = NavService.nav;
-        if (navMap == null || n == null) return;
-        uk.skoorbydna.waymark.core.Navigator.State s = n.state();
-        navMap.setVisibility(navView.showingRoute() && s.hasFix ? android.view.View.VISIBLE : android.view.View.INVISIBLE);
-        if (!s.hasFix) return;
-        double[] ll = n.route.toLatLon(s.x, s.y);
+        if (navMap == null || !NavService.active) return;
+        boolean fix = NavService.hasFix;
+        navMap.setVisibility(navView.showingRoute() && fix ? android.view.View.VISIBLE : android.view.View.INVISIBLE);
+        if (!fix) return;
+        double[] ll = {NavService.lastLat, NavService.lastLon};
         int w = navScreen.getWidth() > 0 ? navScreen.getWidth() : getResources().getDisplayMetrics().widthPixels;
         // NavView: radius metres = 0.45 * width pixels. Map: metres per pixel = 40075016·cos(lat) / (tile px · 2^zoom).
         double mpp = navView.radiusMetres() / (w * 0.45);
         double tilePx = org.osmdroid.util.TileSystem.getTileSize();
         double z = Math.log(40075016.686 * Math.cos(Math.toRadians(ll[0])) / (tilePx * mpp)) / Math.log(2);
-        navMap.getController().setZoom(Math.max(3, Math.min(20, z)));
+        navMap.getController().setZoom(Math.max(3, Math.min(21, z)));
         navMap.setMapOrientation((float) -navView.viewHeading());
         navMap.getController().setCenter(new org.osmdroid.util.GeoPoint(ll[0], ll[1]));
     }
 
     private void showList() {
-        if (NavService.nav != null) return;
+        if (NavService.active && !inMenu) return;
         list.removeAllViews();
 
         TextView title = text("Waymark", 18, 0xFFFF9A3C);
         title.setGravity(Gravity.CENTER);
         list.addView(title);
+        if (NavService.active) {
+            Button back = button("\u25CF  Back to " + (NavService.nav != null ? "route" : "recording"), 0xFFFF9A3C);
+            back.setTextColor(0xFF1A1206);
+            back.setOnClickListener(v -> { inMenu = false; onNavUpdate(); });
+            list.addView(back);
+        } else {
+            Button rec = button("\u25CF  Record (no route)", 0xFFB3261E);
+            rec.setOnClickListener(v -> begin(null));
+            list.addView(rec);
+        }
         if (lastCrash == null) lastCrash = WaymarkApp.takeCrash(this);
         if (lastCrash != null) {
             // Show the first lines of the last crash so it can be read out / photographed.
@@ -215,7 +233,10 @@ public class MainActivity extends Activity implements NavService.Listener {
             Route r;
             try { r = RouteFiles.load(this, id); } catch (Exception e) { continue; }
             Button b = button(r.name + "\n" + Route.formatDistance(r.length) + " · ↑" + Units.height(r.ascent), 0xFF26302A);
-            b.setOnClickListener(v -> begin(id));
+            b.setOnClickListener(v -> {
+                if (NavService.active) Toast.makeText(this, "Stop the current activity first", Toast.LENGTH_SHORT).show();
+                else begin(id);
+            });
             list.addView(b);
         }
 
@@ -224,6 +245,8 @@ public class MainActivity extends Activity implements NavService.Listener {
         Button turns = button("", 0xFF1A211D);
         Button units = button("", 0xFF1A211D);
         Button mapUnder = button("", 0xFF1A211D);
+        Button data = button("\u25A6  Data screen", 0xFF1A211D);
+        data.setOnClickListener(v -> startActivity(new android.content.Intent(this, DataActivity.class)));
         Runnable label = () -> {
             mode.setText("Activity: " + Navigator.modeLabel(prefs.getString("mode", "walk")));
             units.setText("Units: " + (prefs.getBoolean("imperial", false) ? "Miles" : "Km"));
@@ -247,10 +270,11 @@ public class MainActivity extends Activity implements NavService.Listener {
         list.addView(units);
         mapUnder.setOnClickListener(v -> { prefs.edit().putBoolean("mapUnder", !prefs.getBoolean("mapUnder", true)).apply(); label.run(); });
         list.addView(mapUnder);
+        list.addView(data);
         list.addView(saver);
         list.addView(turns);
 
-        TextView help = text("Buzzes: 2 = left, 3 = right, 4 = turn around, long = off route, 1 = back on route.\nWhile navigating: crown zooms, tap for stats then height profile, tap the bottom for the map, long-press to stop.", 11, 0xFF999999);
+        TextView help = text("Buzzes: 2 = left, 3 = right, 4 = turn around, long = off route, 1 = back on route.\nWhile navigating: crown zooms, tap for stats then height profile, tap the bottom for the map, long-press for the menu (data screen, stop).", 11, 0xFF999999);
         help.setGravity(Gravity.CENTER);
         help.setPadding(0, dp(8), 0, 0);
         list.addView(help);
@@ -261,7 +285,7 @@ public class MainActivity extends Activity implements NavService.Listener {
 
     private void begin(String id) {
         if (!granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
-            pendingId = id;
+            pendingId = id == null ? "" : id;
             List<String> ps = new ArrayList<>();
             ps.add(Manifest.permission.ACCESS_FINE_LOCATION);
             ps.add(Manifest.permission.ACCESS_COARSE_LOCATION);
@@ -269,6 +293,7 @@ public class MainActivity extends Activity implements NavService.Listener {
             requestPermissions(ps.toArray(new String[0]), 1);
             return;
         }
+        inMenu = false;
         NavService.start(this, id);
         listScreen.postDelayed(this::onNavUpdate, 300);
     }
@@ -276,7 +301,7 @@ public class MainActivity extends Activity implements NavService.Listener {
     @Override
     public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
         super.onRequestPermissionsResult(req, perms, res);
-        if (granted(Manifest.permission.ACCESS_FINE_LOCATION) && pendingId != null) begin(pendingId);
+        if (granted(Manifest.permission.ACCESS_FINE_LOCATION) && pendingId != null) begin(pendingId.isEmpty() ? null : pendingId);
         else Toast.makeText(this, "Location is needed", Toast.LENGTH_LONG).show();
         pendingId = null;
     }

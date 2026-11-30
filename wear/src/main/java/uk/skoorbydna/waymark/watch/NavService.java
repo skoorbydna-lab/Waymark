@@ -33,6 +33,7 @@ import java.util.List;
 import uk.skoorbydna.waymark.core.Navigator;
 import uk.skoorbydna.waymark.core.Route;
 import uk.skoorbydna.waymark.core.Stats;
+import uk.skoorbydna.waymark.core.Track;
 
 /**
  * Battery-light navigation on the watch:
@@ -49,6 +50,12 @@ public class NavService extends Service {
     static volatile Listener listener;
     static volatile long currentInterval;
     static volatile Stats stats = new Stats();
+    /** True while navigating a route or recording without one. */
+    static volatile boolean active, hasFix;
+    static volatile Track track = new Track();
+    static volatile double lastLat, lastLon;
+    static volatile String title = "";
+    private static volatile String modeName = "walk";
 
     private static final String CH = "nav";
     private static final int NOTE_ID = 7;
@@ -60,8 +67,11 @@ public class NavService extends Service {
     private String lastStatus = "";
     private final Handler handler = new Handler(Looper.getMainLooper());
 
+    /** id = a route to follow, or null to just record. */
     static void start(Context c, String id) {
-        c.startForegroundService(new Intent(c, NavService.class).putExtra("id", id));
+        Intent i = new Intent(c, NavService.class);
+        if (id != null) i.putExtra("id", id);
+        c.startForegroundService(i);
     }
 
     static void stop(Context c) {
@@ -75,18 +85,25 @@ public class NavService extends Service {
             return START_NOT_STICKY;
         }
         String id = intent.getStringExtra("id");
-        Route r;
-        try {
-            r = RouteFiles.load(this, id);
-        } catch (Exception e) {
-            stopSelf();
-            return START_NOT_STICKY;
+        Route r = null;
+        if (id != null) {
+            try {
+                r = RouteFiles.load(this, id);
+            } catch (Exception e) {
+                id = null; // route missing: record instead
+            }
         }
         SharedPreferences p = getSharedPreferences("waymark", MODE_PRIVATE);
-        Navigator.Mode mode = Navigator.parseMode(p.getString("mode", "walk"));
-        nav = new Navigator(r, mode, p.getBoolean("saver", true), p.getBoolean("turns", true));
+        modeName = p.getString("mode", "walk");
+        saver = p.getBoolean("saver", true);
+        Navigator.Mode mode = Navigator.parseMode(modeName);
+        nav = r == null ? null : new Navigator(r, mode, saver, p.getBoolean("turns", true));
         running = id;
         stats = new Stats();
+        track = new Track();
+        hasFix = false;
+        active = true;
+        title = r != null ? r.name : Navigator.modeLabel(modeName) + " (recording)";
 
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm.getNotificationChannel(CH) == null) {
@@ -96,8 +113,8 @@ public class NavService extends Service {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         NotificationCompat.Builder nb = new NotificationCompat.Builder(this, CH)
                 .setSmallIcon(R.drawable.ic_walk)
-                .setContentTitle(r.name)
-                .setContentText("Navigating")
+                .setContentTitle(title)
+                .setContentText(r != null ? "Navigating" : "Recording")
                 .setCategory("navigation")
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -122,7 +139,7 @@ public class NavService extends Service {
             };
         }
         interval = -1;
-        request(nav.state().intervalMs);
+        request(nav != null ? nav.state().intervalMs : recordInterval());
         notifyListener();
         return START_NOT_STICKY;
     }
@@ -146,14 +163,38 @@ public class NavService extends Service {
         }
     }
 
+    private boolean saver;
+
+    /** GPS rate when recording without a route: steady, a bit faster for running and cycling. */
+    private long recordInterval() {
+        if ("bike".equals(modeName)) return saver ? 4000 : 2000;
+        if ("run".equals(modeName)) return saver ? 5000 : 3000;
+        return saver ? 10000 : 5000;
+    }
+
     private void onFix(Location l) {
-        Navigator n = nav;
-        if (n == null) return;
+        if (!active) return;
         // Ignore wild fixes (e.g. first fix before GPS has settled).
         if (l.hasAccuracy() && l.getAccuracy() > 100) return;
         stats.add(l.getLatitude(), l.getLongitude(), l.getTime(),
                 l.hasSpeed() ? l.getSpeed() : Float.NaN, l.hasBearing() ? l.getBearing() : Float.NaN,
                 l.hasAccuracy() ? l.getAccuracy() : Float.NaN);
+        if (l.hasAltitude()) stats.altitude = l.getAltitude();
+        track.add(l.getLatitude(), l.getLongitude(), l.hasAltitude() ? (float) l.getAltitude() : Float.NaN, l.getTime());
+        lastLat = l.getLatitude();
+        lastLon = l.getLongitude();
+        hasFix = true;
+        Navigator n = nav;
+        if (n == null) {
+            String st = Route.formatDistance(Math.round(stats.distance / 100.0) * 100.0);
+            if (!st.equals(lastStatus) && ongoing != null) {
+                lastStatus = st;
+                ongoing.update(this, status(st));
+            }
+            notifyListener();
+            request(recordInterval());
+            return;
+        }
         List<Navigator.Event> evs = new ArrayList<>();
         Navigator.State s = n.update(l.getLatitude(), l.getLongitude(),
                 l.hasAccuracy() ? l.getAccuracy() : Float.NaN, l.getTime(), evs);
@@ -189,6 +230,8 @@ public class NavService extends Service {
         handler.removeCallbacksAndMessages(null);
         if (flp != null && cb != null) flp.removeLocationUpdates(cb);
         flp = null;
+        if (active) saveTrack();
+        active = false;
         running = null;
         nav = null;
         notifyListener();
@@ -196,10 +239,36 @@ public class NavService extends Service {
         stopSelf();
     }
 
+    /** Keeps the recorded track on the watch and sends it to the phone, where it appears in the routes list. */
+    private void saveTrack() {
+        final Track t = track;
+        final Stats st = stats;
+        if (t == null || t.size() < 2 || st.distance < 30) return;
+        String when = new java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.UK).format(new java.util.Date());
+        final String name = (nav != null ? nav.route.name + " – " : Navigator.modeLabel(modeName) + " ") + when;
+        final String type = "bike".equals(modeName) ? "cycling" : "run".equals(modeName) ? "running" : "walking";
+        final android.content.Context app = getApplicationContext();
+        new Thread(() -> {
+            try {
+                byte[] gpx = t.toGpx(name, type).getBytes("UTF-8");
+                String id = "t" + Long.toString(System.currentTimeMillis(), 36);
+                java.io.File dir = new java.io.File(app.getFilesDir(), "tracks");
+                dir.mkdirs();
+                try (java.io.FileOutputStream o = new java.io.FileOutputStream(new java.io.File(dir, id + ".gpx"))) { o.write(gpx); }
+                com.google.android.gms.wearable.PutDataMapRequest req = com.google.android.gms.wearable.PutDataMapRequest.create("/track/" + id);
+                req.getDataMap().putString("name", name);
+                req.getDataMap().putAsset("gpx", com.google.android.gms.wearable.Asset.createFromBytes(gpx));
+                com.google.android.gms.wearable.Wearable.getDataClient(app).putDataItem(req.asPutDataRequest().setUrgent());
+            } catch (Exception ignored) { }
+        }).start();
+    }
+
     @Override
     public void onDestroy() {
         handler.removeCallbacksAndMessages(null);
         if (flp != null && cb != null) flp.removeLocationUpdates(cb);
+        if (active) saveTrack();
+        active = false;
         running = null;
         nav = null;
         super.onDestroy();

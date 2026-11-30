@@ -6,6 +6,7 @@ public final class Stats {
     public long movingMs;          // time spent moving
     public double speed;           // current speed, m/s
     public double heading = Double.NaN; // direction of travel from GPS, degrees
+    public double altitude = Double.NaN; // latest GPS height, metres
     private long startMs = -1, lastMs;
     private double lastLat, lastLon;
 

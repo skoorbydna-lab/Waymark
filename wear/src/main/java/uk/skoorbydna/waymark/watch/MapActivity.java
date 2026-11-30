@@ -80,6 +80,7 @@ public class MapActivity extends Activity {
         MapStyles.apply(this, map);
         map.setMultiTouchControls(true);
         map.setTilesScaledToDpi(true);
+        map.setMaxZoomLevel(21.0);
         map.getZoomController().setVisibility(org.osmdroid.views.CustomZoomButtonsController.Visibility.NEVER);
         map.getController().setZoom(6.0);
         map.getController().setCenter(new GeoPoint(53.3, -1.8));
