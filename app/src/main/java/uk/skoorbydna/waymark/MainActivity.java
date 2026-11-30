@@ -18,6 +18,7 @@ import android.widget.Toast;
 import java.util.List;
 
 import uk.skoorbydna.waymark.core.Route;
+import uk.skoorbydna.waymark.core.Units;
 
 public class MainActivity extends Activity {
 
@@ -34,17 +35,6 @@ public class MainActivity extends Activity {
         root.setPadding(pad, pad, pad, pad);
         sv.addView(root);
 
-        LinearLayout top = new LinearLayout(this);
-        Button mapBtn = new Button(this);
-        mapBtn.setText("Map");
-        mapBtn.setOnClickListener(v -> startActivity(new Intent(this, MapActivity.class)));
-        Button planBtn = new Button(this);
-        planBtn.setText("Plan a route");
-        planBtn.setOnClickListener(v -> startActivity(new Intent(this, MapActivity.class).putExtra("plan", true)));
-        top.addView(mapBtn, new LinearLayout.LayoutParams(0, -2, 1));
-        top.addView(planBtn, new LinearLayout.LayoutParams(0, -2, 1));
-        root.addView(top);
-
         Button imp = new Button(this);
         imp.setText("Import GPX file");
         imp.setOnClickListener(v -> {
@@ -56,7 +46,7 @@ public class MainActivity extends Activity {
         root.addView(imp);
 
         TextView tip = new TextView(this);
-        tip.setText("Tip: in Outdooractive open a route, choose Share › GPX file (or download the GPX), then open it with Waymark. Or tap Plan a route and tap points on the map – the route follows paths.\nLong-press a route to delete it.");
+        tip.setText("Tip: in Outdooractive open a route, choose Share › GPX file (or download the GPX), then open it with Waymark. Or use Plan and tap points on the map – the route follows paths.\nLong-press a route to delete it.");
         tip.setTextSize(13);
         tip.setTextColor(Color.GRAY);
         tip.setPadding(0, dp(8), 0, dp(16));
@@ -66,7 +56,11 @@ public class MainActivity extends Activity {
         list.setOrientation(LinearLayout.VERTICAL);
         root.addView(list);
 
-        setContentView(sv);
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
+        page.addView(NavBar.bar(this, NavBar.ROUTES));
+        setContentView(page);
         handleIntent(getIntent());
     }
 
@@ -152,7 +146,7 @@ public class MainActivity extends Activity {
             n.setTypeface(Typeface.DEFAULT_BOLD);
             n.setTextColor(0xFF1B2A1B);
             TextView d = new TextView(this);
-            d.setText(Route.formatDistance(r.length) + "  ·  ↑ " + Math.round(r.ascent) + " m");
+            d.setText(Route.formatDistance(r.length) + "  ·  ↑ " + Units.height(r.ascent));
             d.setTextColor(0xFF555555);
             row.addView(n);
             row.addView(d);

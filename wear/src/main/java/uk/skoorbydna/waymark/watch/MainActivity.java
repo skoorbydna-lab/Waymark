@@ -18,7 +18,9 @@ import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.List;
 
+import uk.skoorbydna.waymark.core.Navigator;
 import uk.skoorbydna.waymark.core.Route;
+import uk.skoorbydna.waymark.core.Units;
 
 public class MainActivity extends Activity implements NavService.Listener {
 
@@ -127,19 +129,27 @@ public class MainActivity extends Activity implements NavService.Listener {
         Button mode = button("", 0xFF333333);
         Button saver = button("", 0xFF333333);
         Button turns = button("", 0xFF333333);
+        Button units = button("", 0xFF333333);
         Runnable label = () -> {
-            mode.setText("Activity: " + ("run".equals(prefs.getString("mode", "walk")) ? "Run" : "Walk"));
+            mode.setText("Activity: " + Navigator.modeLabel(prefs.getString("mode", "walk")));
+            units.setText("Units: " + (prefs.getBoolean("imperial", false) ? "Miles" : "Km"));
             saver.setText("Battery saver: " + (prefs.getBoolean("saver", true) ? "On" : "Off"));
             turns.setText("Turn buzzes: " + (prefs.getBoolean("turns", true) ? "On" : "Off"));
         };
         mode.setOnClickListener(v -> {
-            prefs.edit().putString("mode", "run".equals(prefs.getString("mode", "walk")) ? "walk" : "run").apply();
+            prefs.edit().putString("mode", Navigator.nextMode(prefs.getString("mode", "walk"))).apply();
             label.run();
         });
         saver.setOnClickListener(v -> { prefs.edit().putBoolean("saver", !prefs.getBoolean("saver", true)).apply(); label.run(); });
         turns.setOnClickListener(v -> { prefs.edit().putBoolean("turns", !prefs.getBoolean("turns", true)).apply(); label.run(); });
+        units.setOnClickListener(v -> {
+            prefs.edit().putBoolean("imperial", !prefs.getBoolean("imperial", false)).apply();
+            Units.imperial = prefs.getBoolean("imperial", false);
+            showList();
+        });
         label.run();
         list.addView(mode);
+        list.addView(units);
         list.addView(saver);
         list.addView(turns);
 

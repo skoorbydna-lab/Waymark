@@ -18,7 +18,6 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import org.osmdroid.tileprovider.tilesource.TileSourceFactory;
 import org.osmdroid.util.BoundingBox;
 import org.osmdroid.util.GeoPoint;
 import org.osmdroid.views.MapView;
@@ -31,6 +30,7 @@ import java.util.List;
 import uk.skoorbydna.waymark.core.Navigator;
 import uk.skoorbydna.waymark.core.Route;
 import uk.skoorbydna.waymark.core.Turn;
+import uk.skoorbydna.waymark.core.Units;
 
 public class RouteActivity extends Activity implements NavService.Listener {
 
@@ -40,7 +40,7 @@ public class RouteActivity extends Activity implements NavService.Listener {
     private Marker me;
     private TextView big, small;
     private Button startBtn, modeBtn, voiceBtn, followBtn, styleBtn;
-    private boolean follow = true, topo = true;
+    private boolean follow = true;
     private SharedPreferences prefs;
 
     @Override
@@ -64,14 +64,12 @@ public class RouteActivity extends Activity implements NavService.Listener {
 
         FrameLayout mapFrame = new FrameLayout(this);
         map = new MapView(this);
-        topo = prefs.getBoolean("topo", true);
-        map.setTileSource(topo ? TileSourceFactory.OpenTopo : TileSourceFactory.MAPNIK);
         map.setMultiTouchControls(true);
         map.setTilesScaledToDpi(true);
         mapFrame.addView(map, new FrameLayout.LayoutParams(-1, -1));
 
         TextView attrib = new TextView(this);
-        attrib.setText("© OpenStreetMap contributors · OpenTopoMap (CC-BY-SA)");
+        attrib.setText(MapStyles.attribution(this));
         attrib.setTextSize(10);
         attrib.setTextColor(0xFF333333);
         attrib.setBackgroundColor(0xAAFFFFFF);
@@ -128,7 +126,9 @@ public class RouteActivity extends Activity implements NavService.Listener {
         panel.addView(row1);
         panel.addView(row2);
         root.addView(panel);
+        root.addView(NavBar.bar(this, ""));
         setContentView(root);
+        MapStyles.apply(this, map);
 
         startBtn.setOnClickListener(v -> {
             if (id.equals(NavService.running)) {
@@ -143,15 +143,14 @@ public class RouteActivity extends Activity implements NavService.Listener {
         watchBtn.setOnClickListener(v -> RouteStore.sendToWatch(this, id, route,
                 (ok, msg) -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show()));
         modeBtn.setOnClickListener(v -> {
-            prefs.edit().putString("mode", "run".equals(prefs.getString("mode", "walk")) ? "walk" : "run").apply();
+            prefs.edit().putString("mode", Navigator.nextMode(prefs.getString("mode", "walk"))).apply();
             labels();
         });
         voiceBtn.setOnClickListener(v -> { prefs.edit().putBoolean("voice", !prefs.getBoolean("voice", true)).apply(); labels(); });
         followBtn.setOnClickListener(v -> { follow = !follow; labels(); onNavUpdate(); });
         styleBtn.setOnClickListener(v -> {
-            topo = !topo;
-            prefs.edit().putBoolean("topo", topo).apply();
-            map.setTileSource(topo ? TileSourceFactory.OpenTopo : TileSourceFactory.MAPNIK);
+            prefs.edit().putInt("style", (MapStyles.style(this) + 1) % MapStyles.NAMES.length).apply();
+            MapStyles.apply(this, map);
             labels();
         });
         labels();
@@ -159,10 +158,10 @@ public class RouteActivity extends Activity implements NavService.Listener {
     }
 
     private void labels() {
-        modeBtn.setText("run".equals(prefs.getString("mode", "walk")) ? "Run" : "Walk");
+        modeBtn.setText(Navigator.modeLabel(prefs.getString("mode", "walk")));
         voiceBtn.setText(prefs.getBoolean("voice", true) ? "Voice on" : "Voice off");
         followBtn.setText(follow ? "Follow" : "Free");
-        styleBtn.setText(topo ? "Topo" : "Street");
+        styleBtn.setText(MapStyles.NAMES[MapStyles.style(this)]);
     }
 
     private Button btn(LinearLayout row, String text) {
@@ -199,8 +198,8 @@ public class RouteActivity extends Activity implements NavService.Listener {
             else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             if (!mine) {
                 big.setText(route.name);
-                small.setText(Route.formatDistance(route.length) + " · ↑ " + Math.round(route.ascent) + " m · ↓ "
-                        + Math.round(route.descent) + " m · " + route.turns.size() + " turns");
+                small.setText(Route.formatDistance(route.length) + " · ↑ " + Units.height(route.ascent) + " · ↓ "
+                        + Units.height(route.descent) + " · " + route.turns.size() + " turns");
                 me.setEnabled(false);
                 map.invalidate();
                 return;
@@ -259,7 +258,11 @@ public class RouteActivity extends Activity implements NavService.Listener {
     @Override
     protected void onResume() {
         super.onResume();
-        if (map != null) map.onResume();
+        if (map != null) {
+            map.onResume();
+            MapStyles.apply(this, map); // settings may have changed
+            labels();
+        }
         NavService.listener = this;
         onNavUpdate();
     }

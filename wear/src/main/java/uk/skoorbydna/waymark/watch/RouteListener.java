@@ -1,8 +1,14 @@
 package uk.skoorbydna.waymark.watch;
 
 import com.google.android.gms.wearable.DataEvent;
+import android.content.Context;
+
 import com.google.android.gms.wearable.DataEventBuffer;
+import com.google.android.gms.wearable.DataMap;
+import com.google.android.gms.wearable.DataMapItem;
 import com.google.android.gms.wearable.WearableListenerService;
+
+import uk.skoorbydna.waymark.core.Units;
 
 /** Receives routes sent from the phone (runs on a background thread). */
 public class RouteListener extends WearableListenerService {
@@ -12,6 +18,11 @@ public class RouteListener extends WearableListenerService {
         boolean changed = false;
         for (DataEvent e : events) {
             String path = e.getDataItem().getUri().getPath();
+            if ("/settings".equals(path) && e.getType() == DataEvent.TYPE_CHANGED) {
+                applySettings(this, DataMapItem.fromDataItem(e.getDataItem()).getDataMap());
+                changed = true;
+                continue;
+            }
             if (path == null || !path.startsWith("/route/")) continue;
             if (e.getType() == DataEvent.TYPE_CHANGED) {
                 try { RouteFiles.save(this, e.getDataItem()); changed = true; } catch (Exception ignored) { }
@@ -21,5 +32,15 @@ public class RouteListener extends WearableListenerService {
             }
         }
         if (changed) MainActivity.routesChanged();
+    }
+
+    /** Units, activity and map style chosen in the phone's Settings page. */
+    static void applySettings(Context c, DataMap m) {
+        c.getSharedPreferences("waymark", MODE_PRIVATE).edit()
+                .putBoolean("imperial", m.getBoolean("imperial", false))
+                .putString("mode", m.getString("mode", "walk"))
+                .putInt("style", m.getInt("style", 0))
+                .apply();
+        Units.imperial = m.getBoolean("imperial", false);
     }
 }

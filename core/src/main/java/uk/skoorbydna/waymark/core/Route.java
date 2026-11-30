@@ -278,8 +278,6 @@ public final class Route {
     }
 
     public static String formatDistance(double m) {
-        if (m < 1000) return Math.round(m / 10.0) * 10 + " m";
-        if (m < 10000) return String.format(java.util.Locale.UK, "%.1f km", m / 1000);
-        return Math.round(m / 1000) + " km";
+        return Units.distance(m);
     }
 }

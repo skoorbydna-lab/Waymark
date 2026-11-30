@@ -8,7 +8,7 @@ import java.util.List;
  */
 public final class Navigator {
 
-    public enum Mode { WALK, RUN }
+    public enum Mode { WALK, RUN, BIKE }
 
     public static final int EV_TURN = 1, EV_OFF_ROUTE = 2, EV_BACK_ON_ROUTE = 3, EV_ARRIVED = 4;
 
@@ -75,16 +75,32 @@ public final class Navigator {
 
     public State state() { return s; }
 
-    public double warnDistance() { return mode == Mode.RUN ? 60 : 35; }
+    /** "walk" / "run" / "bike" → Mode. */
+    public static Mode parseMode(String m) {
+        if ("run".equals(m)) return Mode.RUN;
+        if ("bike".equals(m)) return Mode.BIKE;
+        return Mode.WALK;
+    }
 
-    private long minInterval() { return mode == Mode.RUN ? 2000 : 3000; }
+    public static String nextMode(String m) {
+        return "walk".equals(m) ? "run" : "run".equals(m) ? "bike" : "walk";
+    }
+
+    public static String modeLabel(String m) {
+        return "run".equals(m) ? "Run" : "bike".equals(m) ? "Bike" : "Walk";
+    }
+
+    public double warnDistance() { return mode == Mode.BIKE ? 100 : mode == Mode.RUN ? 60 : 35; }
+
+    private long minInterval() { return mode == Mode.WALK ? 3000 : 2000; }
 
     private long maxInterval() {
+        if (mode == Mode.BIKE) return saver ? 10000 : 5000;
         if (mode == Mode.RUN) return saver ? 15000 : 8000;
         return saver ? 30000 : 15000;
     }
 
-    private double typicalSpeed() { return mode == Mode.RUN ? 3.2 : 1.5; }
+    private double typicalSpeed() { return mode == Mode.BIKE ? 6.5 : mode == Mode.RUN ? 3.2 : 1.5; }
 
     /** Feed one GPS fix. Events (turns, off route …) are appended to {@code events}. */
     public State update(double lat, double lon, float accuracy, long timeMs, List<Event> events) {

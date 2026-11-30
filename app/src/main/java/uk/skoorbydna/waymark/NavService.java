@@ -32,6 +32,7 @@ import java.util.Locale;
 
 import uk.skoorbydna.waymark.core.Navigator;
 import uk.skoorbydna.waymark.core.Route;
+import uk.skoorbydna.waymark.core.Units;
 
 /** Follows the route in the background, with voice and vibration alerts. */
 public class NavService extends Service implements TextToSpeech.OnInitListener {
@@ -75,7 +76,7 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
             stopSelf();
             return START_NOT_STICKY;
         }
-        Navigator.Mode mode = "run".equals(intent.getStringExtra("mode")) ? Navigator.Mode.RUN : Navigator.Mode.WALK;
+        Navigator.Mode mode = Navigator.parseMode(intent.getStringExtra("mode"));
         voice = intent.getBooleanExtra("voice", true);
         nav = new Navigator(r, mode, false, true);
         running = id;
@@ -139,10 +140,10 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
         String text;
         switch (e.type) {
             case Navigator.EV_TURN:
-                text = e.turn.describe() + (e.distance >= 10 ? " in " + (Math.round(e.distance / 5) * 5) + " metres" : " now");
+                text = e.turn.describe() + (e.distance >= 10 ? " in " + Units.spoken(e.distance) : " now");
                 break;
             case Navigator.EV_OFF_ROUTE:
-                text = "Off route. The path is " + (Math.round(e.distance / 5) * 5) + " metres away.";
+                text = "Off route. The path is " + Units.spoken(e.distance) + " away.";
                 break;
             case Navigator.EV_BACK_ON_ROUTE:
                 text = "Back on route.";

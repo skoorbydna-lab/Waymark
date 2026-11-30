@@ -31,7 +31,6 @@ import com.google.android.gms.location.Priority;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.osmdroid.events.MapEventsReceiver;
-import org.osmdroid.tileprovider.tilesource.TileSourceFactory;
 import org.osmdroid.util.GeoPoint;
 import org.osmdroid.views.MapView;
 import org.osmdroid.views.overlay.MapEventsOverlay;
@@ -63,7 +62,16 @@ public class MapActivity extends Activity {
     private TextView info;
     private LinearLayout browseRow, planRow1, planRow2;
     private Button snapBtn, styleBtn;
-    private boolean planning, topo, busy, centred;
+    private LinearLayout selRow;
+    private TextView attrib;
+    private boolean planning, busy, centred;
+    private int selected = -1;
+    private final java.util.ArrayDeque<Object[]> history = new java.util.ArrayDeque<>();
+
+    // Route-planning profiles on the free BRouter service; later names are fallbacks.
+    static final String[] PROFILE_NAMES = {"Walk / hike", "Bike: roads", "Bike: quiet roads", "Bike: gravel", "Straight lines"};
+    private static final String[][] PROFILES = {{"hiking-mountain"}, {"fastbike"},
+            {"fastbike-lowtraffic", "fastbike"}, {"gravel", "trekking"}, {}};
     private GeoPoint lastFix;
 
     // Planner state: waypoints, and the snapped leg leading to each one (leg 0 is empty).
@@ -101,15 +109,12 @@ public class MapActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         FrameLayout frame = new FrameLayout(this);
         map = new MapView(this);
-        topo = prefs.getBoolean("topo", true);
-        map.setTileSource(topo ? TileSourceFactory.OpenTopo : TileSourceFactory.MAPNIK);
         map.setMultiTouchControls(true);
         map.setTilesScaledToDpi(true);
         map.getController().setZoom(6.0);
         map.getController().setCenter(new GeoPoint(53.3, -1.8)); // until GPS arrives
         frame.addView(map, new FrameLayout.LayoutParams(-1, -1));
-        TextView attrib = new TextView(this);
-        attrib.setText("© OpenStreetMap contributors · OpenTopoMap · routing BRouter");
+        attrib = new TextView(this);
         attrib.setTextSize(10);
         attrib.setTextColor(0xFF333333);
         attrib.setBackgroundColor(0xAAFFFFFF);
@@ -123,6 +128,12 @@ public class MapActivity extends Activity {
         p.setStrokeWidth(dp(5));
         p.setStrokeCap(Paint.Cap.ROUND);
         line.setInfoWindow(null);
+        // Tap the planned line to add a point there, then tap where it should go.
+        line.setOnClickListener((poly, mv, gp) -> {
+            if (!planning || busy || legs.size() < 2) return false;
+            insertOnLine(gp);
+            return true;
+        });
         map.getOverlays().add(line);
 
         me = dot(new GeoPoint(0.0, 0.0), 0xFF1565C0, 9);
@@ -133,7 +144,7 @@ public class MapActivity extends Activity {
             @Override
             public boolean singleTapConfirmedHelper(GeoPoint gp) {
                 if (!planning) return false;
-                addPoint(gp);
+                if (selected >= 0) movePoint(selected, gp); else addPoint(gp);
                 return true;
             }
 
@@ -163,31 +174,46 @@ public class MapActivity extends Activity {
         Button clear = btn(planRow2, "Clear");
         Button save = btn(planRow2, "Save route");
         Button done = btn(planRow2, "Close");
+        selRow = new LinearLayout(this);
+        Button del = btn(selRow, "Delete point");
+        Button desel = btn(selRow, "Cancel");
         panel.addView(browseRow);
+        panel.addView(selRow);
         panel.addView(planRow1);
         panel.addView(planRow2);
         root.addView(panel);
+        root.addView(NavBar.bar(this, getIntent().getBooleanExtra("plan", false) ? NavBar.PLAN : NavBar.MAP));
         setContentView(root);
+        navBarIndex = root.getChildCount() - 1;
+        del.setOnClickListener(v -> deletePoint(selected));
+        desel.setOnClickListener(v -> { selected = -1; redraw(); });
 
-        plan.setOnClickListener(v -> { planning = true; refresh(); });
+        plan.setOnClickListener(v -> NavBar.go(this, NavBar.PLAN));
         done.setOnClickListener(v -> {
             if (points.size() > 1) {
                 new AlertDialog.Builder(this).setMessage("Discard this route?")
-                        .setPositiveButton("Discard", (d, w) -> { clearPlan(); planning = false; refresh(); })
+                        .setPositiveButton("Discard", (d, w) -> { clearPlan(); NavBar.go(this, NavBar.MAP); })
                         .setNegativeButton("Keep planning", null).show();
-            } else { clearPlan(); planning = false; refresh(); }
+            } else { clearPlan(); NavBar.go(this, NavBar.MAP); }
         });
         centre.setOnClickListener(v -> {
             if (lastFix != null) map.getController().animateTo(lastFix);
             else Toast.makeText(this, "Waiting for GPS…", Toast.LENGTH_SHORT).show();
         });
         styleBtn.setOnClickListener(v -> {
-            topo = !topo;
-            prefs.edit().putBoolean("topo", topo).apply();
-            map.setTileSource(topo ? TileSourceFactory.OpenTopo : TileSourceFactory.MAPNIK);
+            prefs.edit().putInt("style", (MapStyles.style(this) + 1) % MapStyles.NAMES.length).apply();
+            MapStyles.apply(this, map);
+            attrib.setText(MapStyles.attribution(this));
             refresh();
         });
-        snapBtn.setOnClickListener(v -> { prefs.edit().putBoolean("snap", !prefs.getBoolean("snap", true)).apply(); refresh(); });
+        snapBtn.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("Follow")
+                .setSingleChoiceItems(PROFILE_NAMES, prefs.getInt("profile", defaultProfile()), (d, w) -> {
+                    prefs.edit().putInt("profile", w).apply();
+                    d.dismiss();
+                    refresh();
+                })
+                .show());
         undo.setOnClickListener(v -> undo());
         clear.setOnClickListener(v -> clearPlan());
         home.setOnClickListener(v -> { if (points.size() > 1) addPoint(points.get(0)); });
@@ -197,17 +223,36 @@ public class MapActivity extends Activity {
         refresh();
     }
 
+    private int navBarIndex;
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        planning = intent.getBooleanExtra("plan", planning);
+        LinearLayout root = (LinearLayout) ((android.view.ViewGroup) findViewById(android.R.id.content)).getChildAt(0);
+        root.removeViewAt(navBarIndex);
+        root.addView(NavBar.bar(this, planning ? NavBar.PLAN : NavBar.MAP), navBarIndex);
+        refresh();
+    }
+
+    private int defaultProfile() {
+        return "bike".equals(prefs.getString("mode", "walk")) ? 1 : 0;
+    }
+
     private void refresh() {
         browseRow.setVisibility(planning ? android.view.View.GONE : android.view.View.VISIBLE);
         planRow1.setVisibility(planning ? android.view.View.VISIBLE : android.view.View.GONE);
         planRow2.setVisibility(planning ? android.view.View.VISIBLE : android.view.View.GONE);
-        snapBtn.setText(prefs.getBoolean("snap", true) ? "Snap: paths" : "Snap: off");
-        styleBtn.setText(topo ? "Topo" : "Street");
+        selRow.setVisibility(planning && selected >= 0 ? android.view.View.VISIBLE : android.view.View.GONE);
+        snapBtn.setText(PROFILE_NAMES[prefs.getInt("profile", defaultProfile())]);
+        styleBtn.setText(MapStyles.NAMES[MapStyles.style(this)]);
         if (!planning) {
             info.setText(lastFix == null ? "Map – finding you…" : "Map");
             return;
         }
         if (busy) { info.setText("Finding a path…"); return; }
+        if (selected >= 0) { info.setText("Point " + (selected + 1) + ": tap the map where it should go"); return; }
         if (points.isEmpty()) { info.setText("Tap the map to set the start"); return; }
         if (points.size() == 1) { info.setText("Tap to add the next point"); return; }
         double dist = 0, up = 0;
@@ -223,54 +268,182 @@ public class MapActivity extends Activity {
                 prev = q;
             }
         }
-        info.setText(Route.formatDistance(dist) + (up > 0 ? " · ↑ " + Math.round(up) + " m" : "") + " · " + points.size() + " points");
+        info.setText(Route.formatDistance(dist) + (up > 0 ? " · ↑ " + uk.skoorbydna.waymark.core.Units.height(up) : "")
+                + " · tap the line to add a point");
     }
 
-    private void addPoint(GeoPoint gp) {
-        if (busy) return;
-        if (points.isEmpty()) {
-            points.add(gp);
-            legs.add(new ArrayList<>());
-            addMarker(gp, 0xFF2E7D32);
-            redraw();
-            return;
+    // ------------------------------------------------------------------ planning edits
+
+    private void snapshot() {
+        history.push(new Object[]{new ArrayList<>(points), new ArrayList<>(legs)});
+        if (history.size() > 50) history.removeLast();
+    }
+
+    private static List<double[]> straight(GeoPoint a, GeoPoint b) {
+        List<double[]> l = new ArrayList<>();
+        l.add(new double[]{a.getLatitude(), a.getLongitude(), Double.NaN});
+        l.add(new double[]{b.getLatitude(), b.getLongitude(), Double.NaN});
+        return l;
+    }
+
+    /** Routes one leg with the chosen profile, falling back to a straight line. Background thread. */
+    private List<double[]> routeLeg(GeoPoint a, GeoPoint b, int profile, boolean[] failed) {
+        for (String p : PROFILES[profile]) {
+            try { return brouter(a, b, p); } catch (Exception ignored) { }
         }
-        GeoPoint from = points.get(points.size() - 1);
-        boolean snap = prefs.getBoolean("snap", true);
+        if (PROFILES[profile].length > 0) failed[0] = true;
+        return straight(a, b);
+    }
+
+    private interface Edit { void apply(boolean failed); }
+
+    /** Runs the routing work off the main thread, then applies the edit. */
+    private void runEdit(Runnable work, Edit then, boolean[] failed) {
         busy = true;
         refresh();
         router.execute(() -> {
-            List<double[]> leg = null;
-            String err = null;
-            if (snap) {
-                try { leg = brouter(from, gp); } catch (Exception e) { err = e.getMessage(); }
-            }
-            if (leg == null) {
-                leg = new ArrayList<>();
-                leg.add(new double[]{from.getLatitude(), from.getLongitude(), Double.NaN});
-                leg.add(new double[]{gp.getLatitude(), gp.getLongitude(), Double.NaN});
-            }
-            final List<double[]> fLeg = leg;
-            final String fErr = err;
+            work.run();
             runOnUiThread(() -> {
                 busy = false;
-                if (fErr != null) Toast.makeText(this, "No path found – used a straight line", Toast.LENGTH_SHORT).show();
-                double[] end = fLeg.get(fLeg.size() - 1);
-                GeoPoint snapped = new GeoPoint(end[0], end[1]);
-                points.add(snapped);
-                legs.add(fLeg);
-                addMarker(snapped, 0xFFFF9800);
+                if (failed[0]) Toast.makeText(this, "No path found – used a straight line", Toast.LENGTH_SHORT).show();
+                then.apply(failed[0]);
                 redraw();
             });
         });
     }
 
-    /** Asks the free BRouter service for a walking path between two points. */
-    private List<double[]> brouter(GeoPoint a, GeoPoint b) throws Exception {
+    private static GeoPoint endOf(List<double[]> leg) {
+        double[] e = leg.get(leg.size() - 1);
+        return new GeoPoint(e[0], e[1]);
+    }
+
+    private void addPoint(GeoPoint gp) {
+        if (busy) return;
+        snapshot();
+        if (points.isEmpty()) {
+            points.add(gp);
+            legs.add(new ArrayList<>());
+            redraw();
+            return;
+        }
+        GeoPoint from = points.get(points.size() - 1);
+        int profile = prefs.getInt("profile", defaultProfile());
+        boolean[] failed = {false};
+        List<List<double[]>> out = new ArrayList<>();
+        runEdit(() -> out.add(routeLeg(from, gp, profile, failed)), f -> {
+            points.add(endOf(out.get(0)));
+            legs.add(out.get(0));
+        }, failed);
+    }
+
+    /** Moves point i to gp and re-routes the legs either side of it. */
+    private void movePoint(int i, GeoPoint gp) {
+        if (busy || i < 0 || i >= points.size()) return;
+        snapshot();
+        int profile = prefs.getInt("profile", defaultProfile());
+        boolean[] failed = {false};
+        GeoPoint before = i > 0 ? points.get(i - 1) : null;
+        GeoPoint after = i + 1 < points.size() ? points.get(i + 1) : null;
+        List<double[]>[] out = new List[2];
+        runEdit(() -> {
+            if (before != null) out[0] = routeLeg(before, gp, profile, failed);
+            if (after != null) out[1] = routeLeg(gp, after, profile, failed);
+        }, f -> {
+            if (out[0] != null) { legs.set(i, out[0]); points.set(i, endOf(out[0])); }
+            else points.set(i, gp);
+            if (out[1] != null) legs.set(i + 1, out[1]);
+            selected = -1;
+        }, failed);
+    }
+
+    /** Splits the line where it was tapped, adding a new point there and selecting it. */
+    private void insertOnLine(GeoPoint gp) {
+        double cos = Math.cos(Math.toRadians(gp.getLatitude()));
+        int bestLeg = -1, bestIdx = -1;
+        double best = Double.MAX_VALUE;
+        for (int k = 1; k < legs.size(); k++) {
+            List<double[]> leg = legs.get(k);
+            for (int j = 1; j < leg.size() - 1; j++) {
+                double dy = leg.get(j)[0] - gp.getLatitude(), dx = (leg.get(j)[1] - gp.getLongitude()) * cos;
+                double d = dx * dx + dy * dy;
+                if (d < best) { best = d; bestLeg = k; bestIdx = j; }
+            }
+        }
+        if (bestLeg < 0) {
+            // A straight two-point leg: split it at the tapped spot.
+            for (int k = 1; k < legs.size(); k++) {
+                List<double[]> leg = legs.get(k);
+                if (leg.size() == 2) {
+                    double[] a = leg.get(0), b = leg.get(1);
+                    double d = segDist(gp, a, b, cos);
+                    if (d < best) { best = d; bestLeg = k; }
+                }
+            }
+            if (bestLeg < 0) return;
+            snapshot();
+            List<double[]> leg = legs.get(bestLeg);
+            double[] mid = {gp.getLatitude(), gp.getLongitude(), Double.NaN};
+            List<double[]> a = new ArrayList<>(); a.add(leg.get(0)); a.add(mid);
+            List<double[]> b = new ArrayList<>(); b.add(mid); b.add(leg.get(1));
+            legs.set(bestLeg, a);
+            legs.add(bestLeg + 1, b);
+            points.add(bestLeg, gp);
+        } else {
+            snapshot();
+            List<double[]> leg = legs.get(bestLeg);
+            List<double[]> a = new ArrayList<>(leg.subList(0, bestIdx + 1));
+            List<double[]> b = new ArrayList<>(leg.subList(bestIdx, leg.size()));
+            legs.set(bestLeg, a);
+            legs.add(bestLeg + 1, b);
+            points.add(bestLeg, endOf(a));
+        }
+        selected = bestLeg;
+        redraw();
+    }
+
+    private static double segDist(GeoPoint p, double[] a, double[] b, double cos) {
+        double ax = a[1] * cos, ay = a[0], bx = b[1] * cos, by = b[0], px = p.getLongitude() * cos, py = p.getLatitude();
+        double dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+        double t = l2 == 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2));
+        double qx = ax + t * dx - px, qy = ay + t * dy - py;
+        return qx * qx + qy * qy;
+    }
+
+    private void deletePoint(int i) {
+        if (busy || i < 0 || i >= points.size()) return;
+        snapshot();
+        selected = -1;
+        if (i == points.size() - 1 || points.size() <= 2) {
+            points.remove(i);
+            legs.remove(i);
+            if (!legs.isEmpty()) legs.set(0, new ArrayList<>());
+            redraw();
+            return;
+        }
+        if (i == 0) {
+            points.remove(0);
+            legs.remove(1);
+            legs.set(0, new ArrayList<>());
+            redraw();
+            return;
+        }
+        int profile = prefs.getInt("profile", defaultProfile());
+        boolean[] failed = {false};
+        GeoPoint before = points.get(i - 1), after = points.get(i + 1);
+        List<List<double[]>> out = new ArrayList<>();
+        runEdit(() -> out.add(routeLeg(before, after, profile, failed)), f -> {
+            points.remove(i);
+            legs.remove(i);
+            legs.set(i, out.get(0));
+        }, failed);
+    }
+
+    /** Asks the free BRouter service for a path between two points. */
+    private List<double[]> brouter(GeoPoint a, GeoPoint b, String profile) throws Exception {
         String lonlats = String.format(Locale.UK, "%.6f,%.6f%%7C%.6f,%.6f",
                 a.getLongitude(), a.getLatitude(), b.getLongitude(), b.getLatitude());
         URL url = new URL("https://brouter.de/brouter?lonlats=" + lonlats
-                + "&profile=hiking-mountain&alternativeidx=0&format=geojson");
+                + "&profile=" + profile + "&alternativeidx=0&format=geojson");
         HttpURLConnection c = (HttpURLConnection) url.openConnection();
         c.setConnectTimeout(15000);
         c.setReadTimeout(30000);
@@ -298,21 +471,24 @@ public class MapActivity extends Activity {
         return out;
     }
 
+    @SuppressWarnings("unchecked")
     private void undo() {
-        if (busy || points.isEmpty()) return;
-        points.remove(points.size() - 1);
-        legs.remove(legs.size() - 1);
-        Marker m = pointMarkers.remove(pointMarkers.size() - 1);
-        map.getOverlays().remove(m);
+        if (busy || history.isEmpty()) return;
+        Object[] h = history.pop();
+        points.clear();
+        points.addAll((List<GeoPoint>) h[0]);
+        legs.clear();
+        legs.addAll((List<List<double[]>>) h[1]);
+        selected = -1;
         redraw();
     }
 
     private void clearPlan() {
         if (busy) return;
+        if (!points.isEmpty()) snapshot();
         points.clear();
         legs.clear();
-        for (Marker m : pointMarkers) map.getOverlays().remove(m);
-        pointMarkers.clear();
+        selected = -1;
         redraw();
     }
 
@@ -320,14 +496,23 @@ public class MapActivity extends Activity {
         List<GeoPoint> pts = new ArrayList<>();
         for (List<double[]> leg : legs) for (double[] q : leg) pts.add(new GeoPoint(q[0], q[1]));
         line.setPoints(pts);
+        for (Marker m : pointMarkers) map.getOverlays().remove(m);
+        pointMarkers.clear();
+        for (int i = 0; i < points.size(); i++) {
+            final int idx = i;
+            int color = i == selected ? 0xFFD50000 : i == 0 ? 0xFF2E7D32 : 0xFFFF9800;
+            Marker m = dot(points.get(i), color, i == selected ? 11 : 8);
+            m.setOnMarkerClickListener((mk, mv) -> {
+                if (!planning || busy) return false;
+                selected = selected == idx ? -1 : idx;
+                redraw();
+                return true;
+            });
+            map.getOverlays().add(m);
+            pointMarkers.add(m);
+        }
         map.invalidate();
         refresh();
-    }
-
-    private void addMarker(GeoPoint gp, int color) {
-        Marker m = dot(gp, color, 7);
-        map.getOverlays().add(m);
-        pointMarkers.add(m);
     }
 
     private void askName() {
@@ -406,6 +591,9 @@ public class MapActivity extends Activity {
     protected void onResume() {
         super.onResume();
         map.onResume();
+        MapStyles.apply(this, map);
+        attrib.setText(MapStyles.attribution(this));
+        if (styleBtn != null) refresh();
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, 2);
             return;

@@ -81,7 +81,7 @@ public class NavService extends Service {
             return START_NOT_STICKY;
         }
         SharedPreferences p = getSharedPreferences("waymark", MODE_PRIVATE);
-        Navigator.Mode mode = "run".equals(p.getString("mode", "walk")) ? Navigator.Mode.RUN : Navigator.Mode.WALK;
+        Navigator.Mode mode = Navigator.parseMode(p.getString("mode", "walk"));
         nav = new Navigator(r, mode, p.getBoolean("saver", true), p.getBoolean("turns", true));
         running = id;
 

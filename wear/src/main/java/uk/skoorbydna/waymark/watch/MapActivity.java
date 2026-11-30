@@ -40,6 +40,12 @@ import uk.skoorbydna.waymark.core.Route;
  */
 public class MapActivity extends Activity {
 
+    static final org.osmdroid.tileprovider.tilesource.XYTileSource CYCLOSM =
+            new org.osmdroid.tileprovider.tilesource.XYTileSource("CyclOSM", 0, 20, 256, ".png", new String[]{
+                    "https://a.tile-cyclosm.openstreetmap.fr/cyclosm/",
+                    "https://b.tile-cyclosm.openstreetmap.fr/cyclosm/",
+                    "https://c.tile-cyclosm.openstreetmap.fr/cyclosm/"}, "© CyclOSM · OpenStreetMap contributors");
+
     private MapView map;
     private Marker me;
     private TextView recentre;
@@ -70,7 +76,8 @@ public class MapActivity extends Activity {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
         map = new MapView(this);
-        map.setTileSource(TileSourceFactory.OpenTopo);
+        int style = getSharedPreferences("waymark", MODE_PRIVATE).getInt("style", 0);
+        map.setTileSource(style == 1 ? TileSourceFactory.MAPNIK : style == 2 ? CYCLOSM : TileSourceFactory.OpenTopo);
         map.setMultiTouchControls(true);
         map.setTilesScaledToDpi(true);
         map.getZoomController().setVisibility(org.osmdroid.views.CustomZoomButtonsController.Visibility.NEVER);
@@ -132,8 +139,23 @@ public class MapActivity extends Activity {
             if (lastFix != null) map.getController().animateTo(lastFix);
         });
 
+        // Back to the routes / navigation screen.
+        TextView back = new TextView(this);
+        back.setText("\u2630");
+        back.setTextSize(18);
+        back.setTextColor(Color.WHITE);
+        back.setGravity(Gravity.CENTER);
+        GradientDrawable bg2 = new GradientDrawable();
+        bg2.setShape(GradientDrawable.OVAL);
+        bg2.setColor(0xCC000000);
+        back.setBackground(bg2);
+        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER_VERTICAL | Gravity.START);
+        blp.leftMargin = dp(6);
+        root.addView(back, blp);
+        back.setOnClickListener(v -> finish());
+
         TextView attrib = new TextView(this);
-        attrib.setText("© OSM · OpenTopoMap");
+        attrib.setText(style == 1 ? "© OSM" : style == 2 ? "© CyclOSM · OSM" : "© OSM · OpenTopoMap");
         attrib.setTextSize(8);
         attrib.setTextColor(0xFF222222);
         FrameLayout.LayoutParams alp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
