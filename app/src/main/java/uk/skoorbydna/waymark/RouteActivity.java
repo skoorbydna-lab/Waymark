@@ -57,7 +57,8 @@ public class RouteActivity extends Activity implements NavService.Listener {
     private LinearLayout overview, live;
     private TextView sTime, sDist, sSpeed, sLeft, sEta, sClimb, oDist, oUp, oDown;
     private TextView sSpeedLabel;
-    private Button startBtn, modeBtn, followBtn;
+    private Button startBtn, modeBtn, followBtn, profileBtn;
+    private ElevationView profile;
 
     private final android.os.Handler ticker = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable tick = new Runnable() {
@@ -150,9 +151,12 @@ public class RouteActivity extends Activity implements NavService.Listener {
         FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM | Gravity.START);
         flp.setMargins(dp(12), 0, 0, dp(12));
         frame.addView(followBtn, flp);
-        root.addView(frame, new LinearLayout.LayoutParams(-1, 0, 1));
+        boolean land = getResources().getConfiguration().orientation
+                == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        if (land) root.setOrientation(LinearLayout.HORIZONTAL);
+        root.addView(frame, land ? new LinearLayout.LayoutParams(0, -1, 1.4f) : new LinearLayout.LayoutParams(-1, 0, 1));
 
-        // ---- Bottom sheet.
+        // ---- Bottom sheet (a side panel in landscape).
         LinearLayout sheet = new LinearLayout(this);
         sheet.setOrientation(LinearLayout.VERTICAL);
         sheet.setBackgroundColor(Ui.SURFACE);
@@ -165,6 +169,11 @@ public class RouteActivity extends Activity implements NavService.Listener {
         subtitle.setPadding(dp(4), 0, dp(4), dp(6));
         sheet.addView(title);
         sheet.addView(subtitle);
+
+        profile = new ElevationView(this, route);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-1, dp(120));
+        plp.setMargins(dp(3), 0, dp(3), dp(6));
+        sheet.addView(profile, plp);
 
         overview = new LinearLayout(this);
         oDist = Ui.stat(overview, "Distance");
@@ -190,11 +199,32 @@ public class RouteActivity extends Activity implements NavService.Listener {
         buttons.setPadding(0, dp(6), 0, 0);
         startBtn = Ui.rowButton(buttons, "Start", Ui.PRIMARY);
         modeBtn = Ui.rowButton(buttons, "", Ui.SECONDARY);
-        Button watchBtn = Ui.rowButton(buttons, "⌚  To watch", Ui.SECONDARY);
+        profileBtn = Ui.rowButton(buttons, "Profile", Ui.SECONDARY);
+        Button watchBtn = Ui.rowButton(buttons, "⌚ Watch", Ui.SECONDARY);
         sheet.addView(buttons);
-        root.addView(sheet);
-        root.addView(NavBar.bar(this, ""));
-        setContentView(root);
+        if (land) {
+            LinearLayout side = new LinearLayout(this);
+            side.setOrientation(LinearLayout.VERTICAL);
+            side.setBackgroundColor(Ui.SURFACE);
+            android.widget.ScrollView sv = new android.widget.ScrollView(this);
+            sv.addView(sheet);
+            side.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
+            side.addView(NavBar.bar(this, ""));
+            root.addView(side, new LinearLayout.LayoutParams(0, -1, 1f));
+            setContentView(root);
+        } else {
+            root.addView(sheet);
+            LinearLayout page = new LinearLayout(this);
+            page.setOrientation(LinearLayout.VERTICAL);
+            page.addView(root, new LinearLayout.LayoutParams(-1, 0, 1));
+            page.addView(NavBar.bar(this, ""));
+            setContentView(page);
+        }
+        profileBtn.setOnClickListener(v -> {
+            prefs.edit().putBoolean("profile", !prefs.getBoolean("profile", false)).apply();
+            showProfile();
+        });
+        showProfile();
 
         startBtn.setOnClickListener(v -> {
             if (id.equals(NavService.running)) {
@@ -232,6 +262,12 @@ public class RouteActivity extends Activity implements NavService.Listener {
         });
         labels();
         onNavUpdate();
+    }
+
+    private void showProfile() {
+        boolean on = prefs.getBoolean("profile", false);
+        profile.setVisibility(on ? View.VISIBLE : View.GONE);
+        profileBtn.setTextColor(on ? Ui.ACCENT : Ui.TEXT);
     }
 
     private GradientDrawable roundBg() {
@@ -285,6 +321,7 @@ public class RouteActivity extends Activity implements NavService.Listener {
                 oUp.setText(Units.height(route.ascent));
                 oDown.setText(Units.height(route.descent));
                 me.setEnabled(false);
+                profile.setPosition(Double.NaN);
                 map.invalidate();
                 return;
             }
@@ -321,6 +358,7 @@ public class RouteActivity extends Activity implements NavService.Listener {
                 cardMain.setText(Route.formatDistance(s.remaining));
                 cardSub.setText("to the finish");
             }
+            profile.setPosition(s.along);
             GeoPoint gp = toGeo(s.x, s.y);
             me.setPosition(gp);
             me.setEnabled(true);

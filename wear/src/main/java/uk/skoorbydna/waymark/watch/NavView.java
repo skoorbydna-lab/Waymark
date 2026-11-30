@@ -57,7 +57,7 @@ public class NavView extends View {
         setBackgroundColor(Color.BLACK);
     }
 
-    private boolean statsPage;
+    private int page; // 0 route, 1 stats, 2 height profile
 
     public void cycleZoom() {
         zoom = (zoom + 1) % RADII.length;
@@ -70,11 +70,63 @@ public class NavView extends View {
         invalidate();
     }
 
-    public boolean showingStats() { return statsPage; }
+    public boolean showingStats() { return page == 1; }
 
+    /** Tap: route → stats → height profile → route. */
     public void toggleStats() {
-        statsPage = !statsPage;
+        page = (page + 1) % 3;
         invalidate();
+    }
+
+    private final Paint profLine = new Paint(Paint.ANTI_ALIAS_FLAG), profFill = new Paint(Paint.ANTI_ALIAS_FLAG),
+            profMark = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    private void drawProfile(Canvas c, Navigator.State s, Route r, int w, int h) {
+        double lo = Double.MAX_VALUE, hi = -Double.MAX_VALUE;
+        for (float e : r.ele) if (!Float.isNaN(e)) { lo = Math.min(lo, e); hi = Math.max(hi, e); }
+        smallText.setTextSize(w * 0.065f);
+        if (lo > hi) {
+            c.drawText("No height data", w / 2f, h / 2f, smallText);
+            return;
+        }
+        double range = Math.max(20, hi - lo);
+        lo -= range * 0.1; hi += range * 0.1;
+        float x0 = w * 0.12f, x1 = w * 0.88f, y0 = h * 0.36f, y1 = h * 0.70f;
+        Path p = new Path();
+        boolean first = true;
+        int step = Math.max(1, r.cum.length / 200);
+        float lastX = x0;
+        for (int i = 0; i < r.cum.length; i += step) {
+            if (Float.isNaN(r.ele[i])) continue;
+            float x = (float) (x0 + r.cum[i] / r.length * (x1 - x0));
+            float y = (float) (y1 - (r.ele[i] - lo) / (hi - lo) * (y1 - y0));
+            if (first) { p.moveTo(x, y1); p.lineTo(x, y); first = false; } else p.lineTo(x, y);
+            lastX = x;
+        }
+        Path area = new Path(p);
+        area.lineTo(lastX, y1);
+        area.close();
+        profFill.setColor(0x55FF9A3C);
+        c.drawPath(area, profFill);
+        profLine.setColor(0xFFFF9A3C);
+        profLine.setStyle(Paint.Style.STROKE);
+        profLine.setStrokeWidth(w * 0.008f);
+        c.drawPath(p, profLine);
+        float mx = (float) (x0 + Math.max(0, Math.min(r.length, s.along)) / r.length * (x1 - x0));
+        profMark.setColor(0xFF4FA3FF);
+        profMark.setStrokeWidth(w * 0.008f);
+        c.drawLine(mx, y0, mx, y1, profMark);
+        int i = r.segmentAt(s.along);
+        if (!Float.isNaN(r.ele[i])) {
+            c.drawCircle(mx, (float) (y1 - (r.ele[i] - lo) / (hi - lo) * (y1 - y0)), w * 0.022f, profMark);
+        }
+        bigText.setColor(Color.WHITE);
+        bigText.setTextSize(w * 0.085f);
+        c.drawText("\u2191 " + Units.height(r.climbLeft(s.along)) + " left", w / 2f, h * 0.24f, bigText);
+        smallText.setTextSize(w * 0.055f);
+        c.drawText(Float.isNaN(r.ele[i]) ? "" : "Now " + Units.height(r.ele[i]), w / 2f, h * 0.31f, smallText);
+        c.drawText(Units.height(lo + range * 0.1) + " – " + Units.height(hi - range * 0.1), w / 2f, h * 0.79f, smallText);
+        c.drawText(Route.formatDistance(s.remaining) + " to go", w / 2f, h * 0.86f, smallText);
     }
 
     private final Paint label = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -122,8 +174,12 @@ public class NavView extends View {
         }
         Navigator.State s = n.state();
         Route r = n.route;
-        if (statsPage) {
+        if (page == 1) {
             drawStats(c, n, s, w, h);
+            return;
+        }
+        if (page == 2) {
+            drawProfile(c, s, r, w, h);
             return;
         }
         if (!s.hasFix) {

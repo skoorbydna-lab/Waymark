@@ -1,0 +1,41 @@
+# Waymark: road cycling on proper roads only (no cycle paths, tracks or bridleways)
+
+---context:global
+assign downhillcost 0
+assign downhillcutoff 1.5
+assign uphillcost 0
+assign uphillcutoff 1.5
+assign validForBikes 1
+assign validForFoot 0
+assign validForCars 0
+
+---context:way
+assign turncost 40
+assign initialcost 0
+
+assign isoneway or oneway=yes junction=roundabout
+assign onewaypenalty
+  switch reversedirection=yes
+    switch isoneway 100000 0
+    switch oneway=-1 100000 0
+
+assign unpaved surface=unpaved|gravel|fine_gravel|dirt|earth|ground|grass|mud|sand|compacted
+
+assign roadcost
+  switch highway=motorway|motorway_link 100000
+  switch highway=trunk|trunk_link 3
+  switch highway=primary|primary_link 1.6
+  switch highway=secondary|secondary_link 1.25
+  switch highway=tertiary|tertiary_link 1.05
+  switch highway=unclassified|residential|living_street|road 1
+  switch highway=service 1.6
+  100000
+
+assign costfactor
+  add onewaypenalty
+  switch or bicycle=no access=no 100000
+  switch unpaved multiply roadcost 4
+  roadcost
+
+---context:node
+assign initialcost 0

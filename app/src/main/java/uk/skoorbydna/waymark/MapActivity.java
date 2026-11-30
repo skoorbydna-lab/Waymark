@@ -31,6 +31,7 @@ import com.google.android.gms.location.Priority;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.osmdroid.events.MapEventsReceiver;
+import org.osmdroid.util.BoundingBox;
 import org.osmdroid.util.GeoPoint;
 import org.osmdroid.views.MapView;
 import org.osmdroid.views.overlay.MapEventsOverlay;
@@ -65,18 +66,19 @@ public class MapActivity extends Activity {
     private LinearLayout selRow;
     private TextView attrib;
     private boolean planning, busy, centred;
-    private int selected = -1;
-    private final java.util.ArrayDeque<Object[]> history = new java.util.ArrayDeque<>();
+    // The plan is kept in static fields so it survives turning the phone between portrait and landscape.
+    private static int selected = -1;
+    private static final java.util.ArrayDeque<Object[]> history = new java.util.ArrayDeque<>();
 
     // Route-planning profiles on the free BRouter service; later names are fallbacks.
     static final String[] PROFILE_NAMES = {"Walk / hike", "Bike: roads", "Bike: quiet roads", "Bike: gravel", "Straight lines"};
-    private static final String[][] PROFILES = {{"hiking-mountain"}, {"fastbike"},
+    private static final String[][] PROFILES = {{"hiking-mountain"}, {"@roads-only", "fastbike"},
             {"fastbike-lowtraffic", "fastbike"}, {"gravel", "trekking"}, {}};
     private GeoPoint lastFix;
 
     // Planner state: waypoints, and the snapped leg leading to each one (leg 0 is empty).
-    private final List<GeoPoint> points = new ArrayList<>();
-    private final List<List<double[]>> legs = new ArrayList<>();
+    private static final List<GeoPoint> points = new ArrayList<>();
+    private static final List<List<double[]>> legs = new ArrayList<>();
     private final List<Marker> pointMarkers = new ArrayList<>();
     private final ExecutorService router = Executors.newSingleThreadExecutor();
 
@@ -125,7 +127,12 @@ public class MapActivity extends Activity {
         attrib.setBackgroundColor(0xAA0F1412);
         attrib.setPadding(dp(4), dp(1), dp(4), dp(1));
         frame.addView(attrib, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END));
-        root.addView(frame, new LinearLayout.LayoutParams(-1, 0, 1));
+        boolean land = getResources().getConfiguration().orientation
+                == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(land ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        body.addView(frame, land ? new LinearLayout.LayoutParams(0, -1, 1.5f) : new LinearLayout.LayoutParams(-1, 0, 1));
+        root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
 
         line = new Polyline(map);
         Paint p = line.getOutlinePaint();
@@ -187,7 +194,14 @@ public class MapActivity extends Activity {
         panel.addView(selRow);
         panel.addView(planRow1);
         panel.addView(planRow2);
-        root.addView(panel);
+        if (land) {
+            android.widget.ScrollView psv = new android.widget.ScrollView(this);
+            psv.setBackgroundColor(Ui.SURFACE);
+            psv.addView(panel);
+            body.addView(psv, new LinearLayout.LayoutParams(0, -1, 1f));
+        } else {
+            body.addView(panel);
+        }
         root.addView(NavBar.bar(this, getIntent().getBooleanExtra("plan", false) ? NavBar.PLAN : NavBar.MAP));
         setContentView(root);
         navBarIndex = root.getChildCount() - 1;
@@ -228,6 +242,13 @@ public class MapActivity extends Activity {
 
         if (getIntent().getBooleanExtra("plan", false)) planning = true;
         refresh();
+        if (!points.isEmpty()) {
+            redraw(); // a plan carried over from before the screen turned
+            map.addOnFirstLayoutListener((v, l, t, r, bt) -> {
+                if (!points.isEmpty()) map.zoomToBoundingBox(BoundingBox.fromGeoPoints(points), false, dp(40));
+            });
+            centred = true;
+        }
     }
 
     private int navBarIndex;
@@ -296,7 +317,12 @@ public class MapActivity extends Activity {
     /** Routes one leg with the chosen profile, falling back to a straight line. Background thread. */
     private List<double[]> routeLeg(GeoPoint a, GeoPoint b, int profile, boolean[] failed) {
         for (String p : PROFILES[profile]) {
-            try { return brouter(a, b, p); } catch (Exception ignored) { }
+            try {
+                if (p.startsWith("@")) p = customProfile(p.substring(1));
+                return brouter(a, b, p);
+            } catch (Exception e) {
+                if (p.startsWith("@")) customWarn = true;
+            }
         }
         if (PROFILES[profile].length > 0) failed[0] = true;
         return straight(a, b);
@@ -313,6 +339,8 @@ public class MapActivity extends Activity {
             runOnUiThread(() -> {
                 busy = false;
                 if (failed[0]) Toast.makeText(this, "No path found – used a straight line", Toast.LENGTH_SHORT).show();
+                else if (customWarn) Toast.makeText(this, "Roads-only routing unavailable – used the standard road-bike route", Toast.LENGTH_LONG).show();
+                customWarn = false;
                 then.apply(failed[0]);
                 redraw();
             });
@@ -443,6 +471,43 @@ public class MapActivity extends Activity {
             legs.remove(i);
             legs.set(i, out.get(0));
         }, failed);
+    }
+
+    private volatile boolean customWarn;
+    private static final java.util.Map<String, String> customIds = new java.util.HashMap<>();
+
+    /**
+     * Uploads one of our own routing profiles (from assets/NAME.brf) to BRouter once per session and returns
+     * the temporary profile id it gives back. Used for "Bike: roads", which keeps off cycle paths and tracks.
+     */
+    private String customProfile(String name) throws Exception {
+        synchronized (customIds) {
+            String id = customIds.get(name);
+            if (id != null) return id;
+        }
+        byte[] body;
+        try (InputStream in = getAssets().open(name + ".brf")) {
+            body = RouteStore.readAll(in);
+        }
+        HttpURLConnection c = (HttpURLConnection) new URL("https://brouter.de/brouter/profile").openConnection();
+        c.setConnectTimeout(15000);
+        c.setReadTimeout(30000);
+        c.setDoOutput(true);
+        c.setRequestMethod("POST");
+        c.setRequestProperty("Content-Type", "text/plain; charset=utf-8");
+        c.setRequestProperty("User-Agent", "Waymark/1.0 (personal walking app)");
+        c.getOutputStream().write(body);
+        String resp;
+        try (InputStream in = c.getInputStream()) {
+            resp = new String(RouteStore.readAll(in), "UTF-8");
+        } finally {
+            c.disconnect();
+        }
+        JSONObject j = new JSONObject(resp);
+        if (j.has("error") && !j.isNull("error")) throw new Exception(j.getString("error"));
+        String id = j.getString("profileid");
+        synchronized (customIds) { customIds.put(name, id); }
+        return id;
     }
 
     /** Asks the free BRouter service for a path between two points. */

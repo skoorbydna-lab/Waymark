@@ -182,7 +182,7 @@ public class MainActivity extends Activity implements NavService.Listener {
         list.addView(saver);
         list.addView(turns);
 
-        TextView help = text("Buzzes: 2 = left, 3 = right, 4 = turn around, long = off route, 1 = back on route.\nWhile navigating: crown zooms, tap for stats, tap the bottom for the map, long-press to stop.", 11, 0xFF999999);
+        TextView help = text("Buzzes: 2 = left, 3 = right, 4 = turn around, long = off route, 1 = back on route.\nWhile navigating: crown zooms, tap for stats then height profile, tap the bottom for the map, long-press to stop.", 11, 0xFF999999);
         help.setGravity(Gravity.CENTER);
         help.setPadding(0, dp(8), 0, 0);
         list.addView(help);
