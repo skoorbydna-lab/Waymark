@@ -64,6 +64,16 @@ class OsExplorerOverlay extends Overlay {
 
     void shutdown() { pool.shutdownNow(); }
 
+    private static boolean told;
+
+    /** Shows a problem with the OS account once, instead of leaving the map silently blank. */
+    private void tellOnce(String msg) {
+        if (told) return;
+        told = true;
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
+                android.widget.Toast.makeText(app, msg, android.widget.Toast.LENGTH_LONG).show());
+    }
+
     @Override
     public void draw(Canvas c, MapView mv, boolean shadow) {
         if (shadow) return;
@@ -214,6 +224,13 @@ class OsExplorerOverlay extends Overlay {
                 c.disconnect();
                 new FileOutputStream(f).close();
                 return null;
+            }
+            if (code == 401 || code == 403) {
+                c.disconnect();
+                tellOnce(code == 403
+                        ? "OS Explorer needs the OS Premium plan (free allowance). Upgrade your account at osdatahub.os.uk – your key stays the same."
+                        : "OS rejected the API key – check it in Settings.");
+                throw new Exception("OS error " + code);
             }
             if (code != 200) { c.disconnect(); throw new Exception("OS error " + code); }
             try (InputStream in = c.getInputStream()) { data = readAll(in); } finally { c.disconnect(); }
