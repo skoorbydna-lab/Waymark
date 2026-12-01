@@ -51,7 +51,19 @@ class OsExplorerOverlay extends Overlay {
     };
     private final Set<String> pending = new HashSet<>();
     private final Set<String> missing = new HashSet<>(); // squares with nothing to show (e.g. the sea)
-    private final ExecutorService pool = Executors.newFixedThreadPool(3);
+    // Squares are built newest-request-first, so what's on screen now isn't stuck behind old work.
+    private final ExecutorService pool = new java.util.concurrent.ThreadPoolExecutor(4, 4, 30,
+            java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.LinkedBlockingDeque<Runnable>() {
+        @Override public boolean offer(Runnable r) { return offerFirst(r); }
+    });
+    // OS squares are downloaded several at a time.
+    private final ExecutorService fetchPool = Executors.newFixedThreadPool(8);
+    // Recently used OS squares (decoded), shared between the squares built from them.
+    private final LruCache<String, int[]> srcMem = new LruCache<String, int[]>(24 * 1024 * 1024) {
+        @Override
+        protected int sizeOf(String k, int[] v) { return v.length * 4; }
+    };
+    private final java.util.concurrent.ConcurrentHashMap<String, Object> srcLocks = new java.util.concurrent.ConcurrentHashMap<>();
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Point pt = new Point();
 
@@ -74,7 +86,7 @@ class OsExplorerOverlay extends Overlay {
         this.mDir = "m" + minZoom + "_" + maxZoom;
     }
 
-    void shutdown() { pool.shutdownNow(); }
+    void shutdown() { pool.shutdownNow(); fetchPool.shutdownNow(); }
 
     private static boolean told;
 
@@ -97,7 +109,7 @@ class OsExplorerOverlay extends Overlay {
         z = Math.max(5, Math.min(19, z));
 
         BoundingBox bb = pj.getBoundingBox();
-        double dLat = (bb.getLatNorth() - bb.getLatSouth()) * 0.4, dLon = (bb.getLonEast() - bb.getLonWest()) * 0.4;
+        double dLat = (bb.getLatNorth() - bb.getLatSouth()) * 0.2, dLon = (bb.getLonEast() - bb.getLonWest()) * 0.2;
         double north = Math.min(61, bb.getLatNorth() + dLat), south = Math.max(49.5, bb.getLatSouth() - dLat);
         double west = Math.max(-9, bb.getLonWest() - dLon), east = Math.min(2.5, bb.getLonEast() + dLon);
         if (north <= south || east <= west) return; // nowhere near Great Britain
@@ -108,13 +120,16 @@ class OsExplorerOverlay extends Overlay {
         double mppHere = 156543.034 * Math.cos(Math.toRadians((north + south) / 2)) / (1 << z);
         if (mppHere > RES[minZoom] * 6) return;
 
+        // Draw everything, but queue missing squares centre-last (= built first, as the queue is newest-first).
+        java.util.List<int[]> wanted = new java.util.ArrayList<>();
+        double cxT = (x0 + x1) / 2.0, cyT = (y0 + y1) / 2.0;
         for (int x = x0; x <= x1; x++) {
             for (int y = y0; y <= y1; y++) {
                 String k = z + "/" + x + "/" + y;
                 if (missing.contains(k)) continue;
                 Bitmap b = mem.get(k);
                 if (b == null) {
-                    request(z, x, y, k);
+                    wanted.add(new int[]{x, y});
                     // While it loads, stretch the matching quarter of the larger square, if we have it.
                     Bitmap parent = mem.get((z - 1) + "/" + (x >> 1) + "/" + (y >> 1));
                     if (parent != null) {
@@ -133,6 +148,9 @@ class OsExplorerOverlay extends Overlay {
                 c.drawBitmap(b, null, new RectF(l, t, pt.x, pt.y), paint);
             }
         }
+        java.util.Collections.sort(wanted, (a, b2) -> Double.compare(
+                Math.hypot(b2[0] - cxT, b2[1] - cyT), Math.hypot(a[0] - cxT, a[1] - cyT)));
+        for (int[] w : wanted) request(z, w[0], w[1], z + "/" + w[0] + "/" + w[1]);
     }
 
     private void request(int z, int x, int y, String k) {
@@ -198,8 +216,25 @@ class OsExplorerOverlay extends Overlay {
         }
         if (maxE < 0 || minE > 700000 || maxN < 0 || minN > 1300000) return null;
 
+        // Fetch every OS square this one needs at the same time, rather than one after another.
+        double gMinX = Double.MAX_VALUE, gMaxX = -Double.MAX_VALUE, gMinY = Double.MAX_VALUE, gMaxY = -Double.MAX_VALUE;
+        for (int i = 0; i < gx.length; i++) {
+            gMinX = Math.min(gMinX, gx[i]); gMaxX = Math.max(gMaxX, gx[i]);
+            gMinY = Math.min(gMinY, gy[i]); gMaxY = Math.max(gMaxY, gy[i]);
+        }
+        java.util.List<java.util.concurrent.Future<int[]>> futures = new java.util.ArrayList<>();
+        java.util.List<Long> futureKeys = new java.util.ArrayList<>();
+        final int fbz = bz;
+        for (int tX = (int) Math.floor(gMinX / 256); tX <= (int) Math.floor(gMaxX / 256); tX++) {
+            for (int tY = (int) Math.floor(gMinY / 256); tY <= (int) Math.floor(gMaxY / 256); tY++) {
+                final int fx = tX, fy = tY;
+                futures.add(fetchPool.submit(() -> sourceTile(fbz, fx, fy)));
+                futureKeys.add(((long) tX << 32) ^ (tY & 0xffffffffL));
+            }
+        }
         int[] px = new int[OUT * OUT];
         java.util.Map<Long, int[]> srcCache = new java.util.HashMap<>();
+        for (int i = 0; i < futures.size(); i++) srcCache.put(futureKeys.get(i), futures.get(i).get());
         boolean any = false;
         for (int oy = 0; oy < OUT; oy++) {
             double fy = (oy + 0.5) / OUT * GRID;
@@ -235,6 +270,20 @@ class OsExplorerOverlay extends Overlay {
     /** Pixels of one OS grid square (downloaded once, then kept). Null if OS has nothing there. */
     private int[] sourceTile(int z, int x, int y) throws Exception {
         if (x < 0 || y < 0) return null;
+        String sk = z + "/" + x + "/" + y;
+        int[] hit = srcMem.get(sk);
+        if (hit != null) return hit;
+        Object lock = srcLocks.computeIfAbsent(sk, k -> new Object());
+        synchronized (lock) {
+            hit = srcMem.get(sk);
+            if (hit != null) return hit;
+            int[] got = sourceTileLoad(z, x, y);
+            if (got != null) srcMem.put(sk, got);
+            return got;
+        }
+    }
+
+    private int[] sourceTileLoad(int z, int x, int y) throws Exception {
         File f = new File(dir, "b/" + z + "/" + x + "/" + y + ".png");
         byte[] data;
         if (f.exists()) {
