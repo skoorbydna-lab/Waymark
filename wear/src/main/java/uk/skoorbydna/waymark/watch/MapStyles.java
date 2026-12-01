@@ -45,6 +45,8 @@ final class MapStyles {
 
     static int style(Context c) {
         int s = prefs(c).getInt("style", 0);
+        if (s == 8 || s == 6 || s == 7) s = 3;   // phone's OS choice: OS Outdoor on the watch
+        if (s == 1 || s == 2) s = 0;
         return s >= 0 && s < NAMES.length && available(c, s) ? s : 0;
     }
 

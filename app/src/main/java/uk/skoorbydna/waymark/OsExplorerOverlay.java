@@ -70,20 +70,30 @@ class OsExplorerOverlay extends Overlay {
     // Which OS map to show, and only that one, at every zoom: OS zooms 7–9 are all the 1:25 000 Explorer map,
     // 5–6 the 1:50 000 Landranger map. (Before, zooming in and out switched between OS maps and the Topo map.)
     private final int minZoom, maxZoom;
-    private final String mDir;
+    private final boolean auto; // OS tab: Landranger when zoomed out a bit, Explorer when zoomed in
 
     static OsExplorerOverlay explorer(Context c, MapView map, String key) { return new OsExplorerOverlay(c, map, key, 7, 9); }
 
     static OsExplorerOverlay landranger(Context c, MapView map, String key) { return new OsExplorerOverlay(c, map, key, 5, 6); }
 
+    /** The OS tab: OS Outdoor underneath when zoomed right out, then Landranger 1:50 000, then Explorer 1:25 000. */
+    static OsExplorerOverlay auto(Context c, MapView map, String key) {
+        OsExplorerOverlay o = new OsExplorerOverlay(c, map, key, 5, 9, true);
+        return o;
+    }
+
     private OsExplorerOverlay(Context c, MapView map, String key, int minZoom, int maxZoom) {
+        this(c, map, key, minZoom, maxZoom, false);
+    }
+
+    private OsExplorerOverlay(Context c, MapView map, String key, int minZoom, int maxZoom, boolean auto) {
+        this.auto = auto;
         this.app = c.getApplicationContext();
         this.map = map;
         this.key = key;
         this.minZoom = minZoom;
         this.maxZoom = maxZoom;
         this.dir = new File(app.getFilesDir(), "osexplorer"); // OS squares are shared by both maps
-        this.mDir = "m" + minZoom + "_" + maxZoom;
     }
 
     void shutdown() { pool.shutdownNow(); fetchPool.shutdownNow(); }
@@ -118,20 +128,26 @@ class OsExplorerOverlay extends Overlay {
         if ((long) (x1 - x0 + 1) * (y1 - y0 + 1) > 80) return; // zoomed too far out
         // Zoomed far out beyond this map's scale: leave the ordinary map showing.
         double mppHere = 156543.034 * Math.cos(Math.toRadians((north + south) / 2)) / (1 << z);
-        if (mppHere > RES[minZoom] * 6) return;
+        int lo = minZoom, hi = maxZoom;
+        if (auto) {
+            if (mppHere > 30) return;                    // zoomed right out: the OS Outdoor map underneath
+            if (mppHere > 8) { lo = 5; hi = 6; }         // Landranger 1:50 000
+            else { lo = 7; hi = 9; }                     // Explorer 1:25 000
+        } else if (mppHere > RES[minZoom] * 6) return;
+        final String band = lo + "_" + hi + ":";
 
         // Draw everything, but queue missing squares centre-last (= built first, as the queue is newest-first).
         java.util.List<int[]> wanted = new java.util.ArrayList<>();
         double cxT = (x0 + x1) / 2.0, cyT = (y0 + y1) / 2.0;
         for (int x = x0; x <= x1; x++) {
             for (int y = y0; y <= y1; y++) {
-                String k = z + "/" + x + "/" + y;
+                String k = band + z + "/" + x + "/" + y;
                 if (missing.contains(k)) continue;
                 Bitmap b = mem.get(k);
                 if (b == null) {
                     wanted.add(new int[]{x, y});
                     // While it loads, stretch the matching quarter of the larger square, if we have it.
-                    Bitmap parent = mem.get((z - 1) + "/" + (x >> 1) + "/" + (y >> 1));
+                    Bitmap parent = mem.get(band + (z - 1) + "/" + (x >> 1) + "/" + (y >> 1));
                     if (parent != null) {
                         int h = OUT / 2;
                         android.graphics.Rect src = new android.graphics.Rect((x & 1) * h, (y & 1) * h, (x & 1) * h + h, (y & 1) * h + h);
@@ -150,17 +166,17 @@ class OsExplorerOverlay extends Overlay {
         }
         java.util.Collections.sort(wanted, (a, b2) -> Double.compare(
                 Math.hypot(b2[0] - cxT, b2[1] - cyT), Math.hypot(a[0] - cxT, a[1] - cyT)));
-        for (int[] w : wanted) request(z, w[0], w[1], z + "/" + w[0] + "/" + w[1]);
+        for (int[] w : wanted) request(z, w[0], w[1], band + z + "/" + w[0] + "/" + w[1], lo, hi);
     }
 
-    private void request(int z, int x, int y, String k) {
+    private void request(int z, int x, int y, String k, int lo, int hi) {
         synchronized (pending) {
             if (pending.contains(k)) return;
             pending.add(k);
         }
         pool.execute(() -> {
             try {
-                Bitmap b = load(z, x, y);
+                Bitmap b = load(z, x, y, lo, hi);
                 if (b == null) synchronized (missing) { missing.add(k); }
                 else mem.put(k, b);
             } catch (Exception ignored) {
@@ -173,13 +189,13 @@ class OsExplorerOverlay extends Overlay {
     }
 
     /** A rebuilt square: from the store, or made from OS grid squares. Null if it's all empty. */
-    private Bitmap load(int z, int x, int y) throws Exception {
-        File f = new File(dir, mDir + "/" + z + "/" + x + "/" + y + ".png");
+    private Bitmap load(int z, int x, int y, int lo, int hi) throws Exception {
+        File f = new File(dir, "m" + lo + "_" + hi + "/" + z + "/" + x + "/" + y + ".png");
         if (f.exists()) {
             if (f.length() == 0) return null; // known empty
             return BitmapFactory.decodeFile(f.getPath());
         }
-        Bitmap out = build(z, x, y);
+        Bitmap out = build(z, x, y, lo, hi);
         f.getParentFile().mkdirs();
         if (out == null) {
             new FileOutputStream(f).close();
@@ -189,12 +205,12 @@ class OsExplorerOverlay extends Overlay {
         return out;
     }
 
-    private Bitmap build(int z, int x, int y) throws Exception {
+    private Bitmap build(int z, int x, int y, int lo, int hi) throws Exception {
         // OS zoom with pixels at least as fine as this square's.
         double latMid = yToLat(y + 0.5, z);
         double mpp = 156543.034 * Math.cos(Math.toRadians(latMid)) / (1 << z);
-        int bz = minZoom; // first zoom of this OS map whose pixels are about as fine as this square's
-        while (bz < maxZoom && RES[bz] > mpp * 1.2) bz++;
+        int bz = lo; // first zoom of this OS map whose pixels are about as fine as this square's
+        while (bz < hi && RES[bz] > mpp * 1.2) bz++;
         double res = RES[bz];
 
         // Where each control point of this square lands in OS grid pixels.

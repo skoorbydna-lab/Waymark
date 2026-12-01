@@ -49,7 +49,7 @@ public class SettingsActivity extends Activity {
         mode = item(col, "Activity", "Sets turn-warning distance and GPS rate. Also sent to the watch.");
         autoPause = item(col, "Auto-pause", "Stops the Time clock when you stop moving for 10 s, and restarts it when you move. Also sent to the watch.");
         voice = item(col, "Voice directions (phone)", "Spoken turns and off-route warnings.");
-        style = item(col, "Map style", "Topo = OpenTopoMap (contours, paths). Street = OpenStreetMap. Cycle = CyclOSM (cycle lanes, surfaces). Also used by the watch map. OS and Thunderforest styles appear once their keys are saved below.");
+        style = item(col, "Map", "OS: OS Outdoor when zoomed out, then Landranger 1:50 000, then Explorer 1:25 000 as you zoom in (needs an OS key). Topo: free OpenTopoMap. Thunderforest: Outdoors or Cycle (needs a key). The watch uses the same map (OS shows as OS Outdoor there).");
         rotate = item(col, "Map rotation", "Heading up turns the map to face the way you're going (phone and watch).");
         night = item(col, "Night map", "Darkens the map tiles to match the app (and saves watch battery on the map screen).");
         trails = item(col, "Marked trails overlay", "Shows waymarked walking routes (or cycle routes when the activity is Bike) on top of the map.");
@@ -67,7 +67,7 @@ public class SettingsActivity extends Activity {
         });
         voice.setOnClickListener(v -> { prefs.edit().putBoolean("voice", !prefs.getBoolean("voice", true)).apply(); labels(); });
         style.setOnClickListener(v -> {
-            prefs.edit().putInt("style", MapStyles.next(this, MapStyles.style(this))).apply();
+            MapStyles.pick(this, () -> { pushToWatch(this); labels(); });
             pushToWatch(this);
             labels();
         });
@@ -223,7 +223,7 @@ public class SettingsActivity extends Activity {
         units.setText(prefs.getBoolean("imperial", false) ? "Imperial" : "Metric");
         mode.setText(Navigator.modeLabel(prefs.getString("mode", "walk")));
         voice.setText(prefs.getBoolean("voice", true) ? "On" : "Off");
-        style.setText(MapStyles.NAMES[MapStyles.style(this)]);
+        style.setText(MapStyles.label(this));
         trails.setText(prefs.getBoolean("trails", false) ? "On" : "Off");
         rotate.setText(prefs.getBoolean("rotate", true) ? "Heading up" : "North up");
         autoPause.setText(prefs.getBoolean("autoPause", false) ? "On" : "Off");

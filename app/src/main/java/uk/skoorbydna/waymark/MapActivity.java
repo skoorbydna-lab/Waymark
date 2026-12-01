@@ -297,7 +297,7 @@ public class MapActivity extends Activity implements NavService.Listener {
             else Toast.makeText(this, "Waiting for GPS…", Toast.LENGTH_SHORT).show();
         });
         styleBtn.setOnClickListener(v -> {
-            prefs.edit().putInt("style", MapStyles.next(this, MapStyles.style(this))).apply();
+            MapStyles.pick(this, () -> { MapStyles.apply(this, map); attrib.setText(MapStyles.attribution(this)); refresh(); SettingsActivity.pushToWatch(this); });
             MapStyles.apply(this, map);
             attrib.setText(MapStyles.attribution(this));
             refresh();
@@ -439,7 +439,7 @@ public class MapActivity extends Activity implements NavService.Listener {
         planRow2.setVisibility(planning ? android.view.View.VISIBLE : android.view.View.GONE);
         selRow.setVisibility(planning && selected >= 0 ? android.view.View.VISIBLE : android.view.View.GONE);
         snapBtn.setText(PROFILE_NAMES[prefs.getInt("profile", defaultProfile())]);
-        styleBtn.setText(MapStyles.NAMES[MapStyles.style(this)]);
+        styleBtn.setText(MapStyles.label(this));
         if (rec) {
             uk.skoorbydna.waymark.core.Stats pst = NavService.stats;
             pauseRec.setText(pst != null && pst.paused ? "\u25B6 Resume" : "\u23F8 Pause");
