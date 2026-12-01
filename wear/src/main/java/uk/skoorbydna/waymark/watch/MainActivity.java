@@ -255,11 +255,14 @@ public class MainActivity extends androidx.activity.ComponentActivity implements
         navMap.invalidate();
     }
 
+    /** Which menu tab is showing: 0 routes, 1 settings, 2 battery. */
+    private static int tab;
+
     private void showList() {
         if (NavService.active && !inMenu) return;
         list.removeAllViews();
 
-        TextView title = text("Waymark", 18, 0xFFFF9A3C);
+        TextView title = text("Waymark", 17, 0xFFFF9A3C);
         title.setGravity(Gravity.CENTER);
         list.addView(title);
         if (NavService.active) {
@@ -267,10 +270,6 @@ public class MainActivity extends androidx.activity.ComponentActivity implements
             back.setTextColor(0xFF1A1206);
             back.setOnClickListener(v -> { inMenu = false; onNavUpdate(); });
             list.addView(back);
-        } else {
-            Button rec = button("\u25CF  Record (no route)", 0xFFB3261E);
-            rec.setOnClickListener(v -> begin(null));
-            list.addView(rec);
         }
         if (lastCrash == null) lastCrash = WaymarkApp.takeCrash(this);
         if (lastCrash != null) {
@@ -283,14 +282,44 @@ public class MainActivity extends androidx.activity.ComponentActivity implements
             list.addView(ct);
         }
 
-        Button mapBtn = button("\u25CE  Map", 0xFFFF9A3C);
-        mapBtn.setTextColor(0xFF1A1206);
+        // Tabs.
+        LinearLayout tabs = new LinearLayout(this);
+        String[] names = {"Routes", "Settings", "Battery"};
+        for (int i = 0; i < names.length; i++) {
+            final int t = i;
+            Button tb = button(names[i], i == tab ? 0xFFFF9A3C : 0xFF1A211D);
+            tb.setTextColor(i == tab ? 0xFF1A1206 : 0xFFBBBBBB);
+            tb.setTextSize(11);
+            tb.setPadding(dp(2), dp(4), dp(2), dp(4));
+            tb.setOnClickListener(v -> { tab = t; showList(); });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(34), 1);
+            lp.setMargins(dp(2), dp(6), dp(2), dp(2));
+            tabs.addView(tb, lp);
+        }
+        list.addView(tabs);
+
+        if (tab == 0) routesTab();
+        else if (tab == 1) settingsTab();
+        else batteryTab();
+
+        if (listScreen.getParent() == null) setContentView(listScreen);
+        listScreen.scrollTo(0, 0);
+        listScreen.requestFocus(); // lets the crown scroll the list
+    }
+
+    private void routesTab() {
+        if (!NavService.active) {
+            Button rec = button("\u25CF  Record (no route)", 0xFFB3261E);
+            rec.setOnClickListener(v -> begin(null));
+            list.addView(rec);
+        }
+        Button mapBtn = button("\u25CE  Map", 0xFF26302A);
         mapBtn.setOnClickListener(v -> startActivity(new android.content.Intent(this, MapActivity.class)));
         list.addView(mapBtn);
 
         List<String> ids = RouteFiles.ids(this);
         if (ids.isEmpty()) {
-            TextView t = text("No routes yet.\nOn your phone, open a route and tap “Send to watch”.", 13, 0xFFBBBBBB);
+            TextView t = text("No routes yet.\nOn your phone, open a route and tap \u201cWatch\u201d.", 13, 0xFFBBBBBB);
             t.setGravity(Gravity.CENTER);
             t.setPadding(0, dp(10), 0, dp(10));
             list.addView(t);
@@ -298,7 +327,7 @@ public class MainActivity extends androidx.activity.ComponentActivity implements
         for (String id : ids) {
             Route r;
             try { r = RouteFiles.load(this, id); } catch (Exception e) { continue; }
-            Button b = button(r.name + "\n" + Route.formatDistance(r.length) + " · ↑" + Units.height(r.ascent), 0xFF26302A);
+            Button b = button(r.name + "\n" + Route.formatDistance(r.length) + " · \u2191" + Units.height(r.ascent), 0xFF1A211D);
             b.setOnClickListener(v -> {
                 if (NavService.active) Toast.makeText(this, "Stop the current activity first", Toast.LENGTH_SHORT).show();
                 else begin(id);
@@ -319,60 +348,90 @@ public class MainActivity extends androidx.activity.ComponentActivity implements
             });
             list.addView(b);
         }
+        if (!ids.isEmpty()) {
+            TextView help = text("Long-press a route to remove it.", 11, 0xFF999999);
+            help.setGravity(Gravity.CENTER);
+            help.setPadding(0, dp(8), 0, 0);
+            list.addView(help);
+        }
+    }
 
+    private void settingsTab() {
         Button mode = button("", 0xFF1A211D);
-        Button saver = button("", 0xFF1A211D);
-        Button turns = button("", 0xFF1A211D);
         Button units = button("", 0xFF1A211D);
+        Button data = button("\u25A6  Data screen", 0xFF1A211D);
         Button mapUnder = button("", 0xFF1A211D);
         Button wrist = button("", 0xFF1A211D);
         Button autoP = button("", 0xFF1A211D);
-        Button data = button("\u25A6  Data screen", 0xFF1A211D);
-        data.setOnClickListener(v -> startActivity(new android.content.Intent(this, DataActivity.class)));
+        Button turns = button("", 0xFF1A211D);
         Runnable label = () -> {
             mode.setText("Activity: " + Navigator.modeLabel(prefs.getString("mode", "walk")));
             units.setText("Units: " + (prefs.getBoolean("imperial", false) ? "Miles" : "Km"));
             mapUnder.setText("Map under route: " + (prefs.getBoolean("mapUnder", true) ? "On" : "Off"));
             wrist.setText("Wrist down: " + (prefs.getBoolean("wristOff", true) ? "Screen off" : "Dimmed"));
             autoP.setText("Auto-pause: " + (prefs.getBoolean("autoPause", false) ? "On" : "Off"));
-            saver.setText("Battery saver: " + (prefs.getBoolean("saver", true) ? "On" : "Off"));
             turns.setText("Turn buzzes: " + (prefs.getBoolean("turns", true) ? "On" : "Off"));
         };
         mode.setOnClickListener(v -> {
             prefs.edit().putString("mode", Navigator.nextMode(prefs.getString("mode", "walk"))).apply();
             label.run();
         });
-        saver.setOnClickListener(v -> {
-            prefs.edit().putBoolean("saver", !prefs.getBoolean("saver", true)).apply();
-            NavService.saverChanged(this);
-            label.run();
-        });
-        turns.setOnClickListener(v -> { prefs.edit().putBoolean("turns", !prefs.getBoolean("turns", true)).apply(); label.run(); });
         units.setOnClickListener(v -> {
             prefs.edit().putBoolean("imperial", !prefs.getBoolean("imperial", false)).apply();
             Units.imperial = prefs.getBoolean("imperial", false);
             showList();
         });
+        data.setOnClickListener(v -> startActivity(new android.content.Intent(this, DataActivity.class)));
+        mapUnder.setOnClickListener(v -> { prefs.edit().putBoolean("mapUnder", !prefs.getBoolean("mapUnder", true)).apply(); label.run(); });
+        wrist.setOnClickListener(v -> { prefs.edit().putBoolean("wristOff", !prefs.getBoolean("wristOff", true)).apply(); label.run(); });
+        autoP.setOnClickListener(v -> { prefs.edit().putBoolean("autoPause", !prefs.getBoolean("autoPause", false)).apply(); label.run(); });
+        turns.setOnClickListener(v -> { prefs.edit().putBoolean("turns", !prefs.getBoolean("turns", true)).apply(); label.run(); });
         label.run();
         list.addView(mode);
         list.addView(units);
-        mapUnder.setOnClickListener(v -> { prefs.edit().putBoolean("mapUnder", !prefs.getBoolean("mapUnder", true)).apply(); label.run(); });
+        list.addView(data);
         list.addView(mapUnder);
-        wrist.setOnClickListener(v -> { prefs.edit().putBoolean("wristOff", !prefs.getBoolean("wristOff", true)).apply(); label.run(); });
-        autoP.setOnClickListener(v -> { prefs.edit().putBoolean("autoPause", !prefs.getBoolean("autoPause", false)).apply(); label.run(); });
         list.addView(wrist);
         list.addView(autoP);
-        list.addView(data);
-        list.addView(saver);
         list.addView(turns);
 
-        TextView help = text("Long-press a route to remove it.\nBuzzes: 2 = left, 3 = right, 4 = turn around, long = off route, 1 = back on route.\nWhile navigating: crown zooms, tap to step through clean map › data › height, tap the bottom for the map, long-press for the menu (pause, data screen, stop).", 11, 0xFF999999);
+        TextView help = text("Buzzes: 2 = left, 3 = right, 4 = turn around, long = off route, 1 = back on route.\n"
+                + "During an activity: crown zooms, tap steps through clean map › data › height, tap the bottom for the map, "
+                + "long-press for the menu (pause, data screen, stop).", 11, 0xFF999999);
         help.setGravity(Gravity.CENTER);
         help.setPadding(0, dp(8), 0, 0);
         list.addView(help);
+    }
 
-        if (listScreen.getParent() == null) setContentView(listScreen);
-        listScreen.requestFocus(); // lets the crown scroll the list
+    private void batteryTab() {
+        int level = NavService.gpsLevel(this);
+        Navigator.Mode m = Navigator.parseMode(prefs.getString("mode", "walk"));
+        String[] names = {"Max battery", "Balanced", "Best accuracy"};
+        String[] notes = {"Fewest GPS checks. Fine for walking.", "More frequent checks, smoother tracks.",
+                "Near-continuous GPS. Best tracks, shortest battery."};
+        TextView intro = text("How often the GPS checks where you are (for " + Navigator.modeLabel(prefs.getString("mode", "walk")).toLowerCase(java.util.Locale.UK) + "):", 12, 0xFFBBBBBB);
+        intro.setGravity(Gravity.CENTER);
+        intro.setPadding(0, dp(6), 0, dp(2));
+        list.addView(intro);
+        for (int i = 0; i < 3; i++) {
+            final int lv = i;
+            long route = Navigator.maxIntervalFor(m, i) / 1000, rec = Navigator.recordIntervalFor(m, i) / 1000;
+            Button b = button((i == level ? "\u25C9  " : "\u25CB  ") + names[i] + "\nRoute: up to " + route + " s · Record: " + rec + " s\n" + notes[i],
+                    i == level ? 0xFF3A2A12 : 0xFF1A211D);
+            if (i == level) b.setTextColor(0xFFFFC27A);
+            b.setTextSize(12);
+            b.setOnClickListener(v -> {
+                prefs.edit().putInt("gpsLevel", lv).apply();
+                NavService.saverChanged(this);
+                showList();
+            });
+            list.addView(b);
+        }
+        TextView help = text("Near turns, the finish, or if you might be off route, the GPS always speeds up to every 2–3 s. "
+                + "The current rate shows at the bottom of the route screen (e.g. \u201cGPS 30s\u201d).", 11, 0xFF999999);
+        help.setGravity(Gravity.CENTER);
+        help.setPadding(0, dp(8), 0, 0);
+        list.addView(help);
     }
 
     private void begin(String id) {

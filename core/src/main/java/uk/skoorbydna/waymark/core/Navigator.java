@@ -50,7 +50,7 @@ public final class Navigator {
 
     public final Route route;
     private final Mode mode;
-    private boolean saver;
+    private int level; // GPS level: 0 max battery, 1 balanced, 2 best accuracy
     private final boolean turnAlerts;
     private final boolean[] turnDone;
     private final State s = new State();
@@ -65,7 +65,7 @@ public final class Navigator {
     public Navigator(Route route, Mode mode, boolean batterySaver, boolean turnAlerts) {
         this.route = route;
         this.mode = mode;
-        this.saver = batterySaver;
+        this.level = batterySaver ? 0 : 1;
         this.turnAlerts = turnAlerts;
         this.turnDone = new boolean[route.turns.size()];
         s.remaining = route.length;
@@ -77,9 +77,26 @@ public final class Navigator {
     public State state() { return s; }
 
     /** Battery saver can be switched mid-walk; the GPS rate is worked out again straight away. */
-    public void setSaver(boolean on) {
-        saver = on;
+    public void setSaver(boolean on) { setLevel(on ? 0 : 1); }
+
+    /** 0 = max battery, 1 = balanced, 2 = best accuracy. Takes effect straight away. */
+    public void setLevel(int lv) {
+        level = Math.max(0, Math.min(2, lv));
         s.intervalMs = suggestInterval();
+    }
+
+    /** Longest gap between GPS fixes on straight stretches, per level: [max battery, balanced, best]. */
+    public static long maxIntervalFor(Mode m, int lv) {
+        long[] v = m == Mode.BIKE ? new long[]{10000, 5000, 2000}
+                : m == Mode.RUN ? new long[]{15000, 8000, 3000} : new long[]{30000, 15000, 5000};
+        return v[Math.max(0, Math.min(2, lv))];
+    }
+
+    /** GPS gap when recording without a route, per level. */
+    public static long recordIntervalFor(Mode m, int lv) {
+        long[] v = m == Mode.BIKE ? new long[]{4000, 2000, 1000}
+                : m == Mode.RUN ? new long[]{5000, 3000, 1000} : new long[]{10000, 5000, 2000};
+        return v[Math.max(0, Math.min(2, lv))];
     }
 
     /** "walk" / "run" / "bike" → Mode. */
@@ -102,9 +119,7 @@ public final class Navigator {
     private long minInterval() { return mode == Mode.WALK ? 3000 : 2000; }
 
     private long maxInterval() {
-        if (mode == Mode.BIKE) return saver ? 10000 : 5000;
-        if (mode == Mode.RUN) return saver ? 15000 : 8000;
-        return saver ? 30000 : 15000;
+        return Math.max(minInterval(), maxIntervalFor(mode, level));
     }
 
     public Mode mode() { return mode; }

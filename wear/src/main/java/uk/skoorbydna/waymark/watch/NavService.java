@@ -95,9 +95,10 @@ public class NavService extends Service {
         }
         SharedPreferences p = getSharedPreferences("waymark", MODE_PRIVATE);
         modeName = p.getString("mode", "walk");
-        saver = p.getBoolean("saver", true);
+        level = gpsLevel(this);
         Navigator.Mode mode = Navigator.parseMode(modeName);
-        nav = r == null ? null : new Navigator(r, mode, saver, p.getBoolean("turns", true));
+        nav = r == null ? null : new Navigator(r, mode, true, p.getBoolean("turns", true));
+        if (nav != null) nav.setLevel(level);
         running = id;
         stats = new Stats();
         stats.autoPause = p.getBoolean("autoPause", false);
@@ -165,17 +166,24 @@ public class NavService extends Service {
         }
     }
 
-    private boolean saver;
+    private int level;
     private static volatile NavService instance;
 
-    /** Battery saver changed in the menu: applies to the walk in progress, not just the next one. */
+    /** GPS level: 0 max battery, 1 balanced, 2 best accuracy (older "saver" on/off setting carried over). */
+    static int gpsLevel(Context c) {
+        SharedPreferences p = c.getSharedPreferences("waymark", MODE_PRIVATE);
+        if (p.contains("gpsLevel")) return p.getInt("gpsLevel", 0);
+        return p.getBoolean("saver", true) ? 0 : 1;
+    }
+
+    /** GPS level changed in the menu: applies to the activity in progress straight away. */
     static void saverChanged(Context c) {
         NavService s = instance;
         if (s == null || !active) return;
-        s.saver = c.getSharedPreferences("waymark", MODE_PRIVATE).getBoolean("saver", true);
+        s.level = gpsLevel(c);
         Navigator n = nav;
         if (n != null) {
-            n.setSaver(s.saver);
+            n.setLevel(s.level);
             s.request(n.state().intervalMs);
         } else {
             s.request(s.recordInterval());
@@ -197,9 +205,7 @@ public class NavService extends Service {
 
     /** GPS rate when recording without a route: steady, a bit faster for running and cycling. */
     private long recordInterval() {
-        if ("bike".equals(modeName)) return saver ? 4000 : 2000;
-        if ("run".equals(modeName)) return saver ? 5000 : 3000;
-        return saver ? 10000 : 5000;
+        return Navigator.recordIntervalFor(Navigator.parseMode(modeName), level);
     }
 
     private void onFix(Location l) {
