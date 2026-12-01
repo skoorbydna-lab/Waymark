@@ -38,7 +38,7 @@ public class MainActivity extends Activity {
         ScrollView sv = new ScrollView(this);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(pad, 0, pad, pad);
+        root.setPadding(pad, dp(12), pad, pad);
         sv.addView(root);
 
         LinearLayout actions = new LinearLayout(this);
@@ -65,7 +65,7 @@ public class MainActivity extends Activity {
 
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.addView(Ui.header(this, "Waymark", "Your routes"));
+        page.addView(Ui.brandHeader(this, "Walk · Run · Ride"));
         page.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
         page.addView(NavBar.bar(this, NavBar.ROUTES));
         setContentView(page);

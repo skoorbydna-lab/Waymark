@@ -98,6 +98,63 @@ final class Ui {
         t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         h.addView(t);
         if (subtitle != null) h.addView(text(a, subtitle, 13, MUTED, false));
+        LinearLayout wrap = new LinearLayout(a);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.addView(h);
+        View line = new View(a);
+        line.setBackgroundColor(LINE);
+        wrap.addView(line, new LinearLayout.LayoutParams(-1, Math.max(1, dp(a, 1) / 2)));
+        return wrap;
+    }
+
+    /** App header for the home screen: logo, "Waymark" wordmark (way + orange mark), a small caption and today's date. */
+    static View brandHeader(Activity a, String caption) {
+        LinearLayout h = new LinearLayout(a);
+        h.setOrientation(LinearLayout.VERTICAL);
+        h.setBackgroundColor(BG);
+
+        LinearLayout row = new LinearLayout(a);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(a, 18), dp(a, 16), dp(a, 18), dp(a, 12));
+
+        android.widget.ImageView logo = new android.widget.ImageView(a);
+        logo.setImageResource(R.drawable.ic_launcher);
+        row.addView(logo, new LinearLayout.LayoutParams(dp(a, 40), dp(a, 40)));
+
+        LinearLayout words = new LinearLayout(a);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.setPadding(dp(a, 12), 0, 0, 0);
+        TextView name = new TextView(a);
+        android.text.SpannableString sp = new android.text.SpannableString("Waymark");
+        sp.setSpan(new android.text.style.ForegroundColorSpan(TEXT), 0, 3, 0);
+        sp.setSpan(new android.text.style.ForegroundColorSpan(ACCENT), 3, 7, 0);
+        name.setText(sp);
+        name.setTextSize(24);
+        name.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        name.setLetterSpacing(0.01f);
+        TextView cap = text(a, caption.toUpperCase(java.util.Locale.UK), 11, MUTED, true);
+        cap.setLetterSpacing(0.14f);
+        words.addView(name);
+        words.addView(cap);
+        row.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+
+        // Today's date, small, top right.
+        java.util.Date now = new java.util.Date();
+        TextView day = text(a, new java.text.SimpleDateFormat("EEE", java.util.Locale.UK).format(now).toUpperCase(java.util.Locale.UK), 11, MUTED, true);
+        day.setLetterSpacing(0.14f);
+        day.setGravity(Gravity.END);
+        TextView date = text(a, new java.text.SimpleDateFormat("d MMM", java.util.Locale.UK).format(now), 15, TEXT, true);
+        date.setGravity(Gravity.END);
+        LinearLayout when = new LinearLayout(a);
+        when.setOrientation(LinearLayout.VERTICAL);
+        when.addView(day);
+        when.addView(date);
+        row.addView(when);
+        h.addView(row);
+
+        View line = new View(a);
+        line.setBackgroundColor(LINE);
+        h.addView(line, new LinearLayout.LayoutParams(-1, Math.max(1, dp(a, 1) / 2)));
         return h;
     }
 
