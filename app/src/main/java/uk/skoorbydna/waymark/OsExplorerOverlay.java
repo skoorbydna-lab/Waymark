@@ -55,18 +55,23 @@ class OsExplorerOverlay extends Overlay {
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Point pt = new Point();
 
-    private final int maxZoom;   // finest OS zoom to use: 9 = Explorer 1:25 000, 6 = Landranger 1:50 000
+    // Which OS map to show, and only that one, at every zoom: OS zooms 7–9 are all the 1:25 000 Explorer map,
+    // 5–6 the 1:50 000 Landranger map. (Before, zooming in and out switched between OS maps and the Topo map.)
+    private final int minZoom, maxZoom;
     private final String mDir;
 
-    OsExplorerOverlay(Context c, MapView map, String key) { this(c, map, key, 9); }
+    static OsExplorerOverlay explorer(Context c, MapView map, String key) { return new OsExplorerOverlay(c, map, key, 7, 9); }
 
-    OsExplorerOverlay(Context c, MapView map, String key, int maxZoom) {
+    static OsExplorerOverlay landranger(Context c, MapView map, String key) { return new OsExplorerOverlay(c, map, key, 5, 6); }
+
+    private OsExplorerOverlay(Context c, MapView map, String key, int minZoom, int maxZoom) {
         this.app = c.getApplicationContext();
         this.map = map;
         this.key = key;
+        this.minZoom = minZoom;
         this.maxZoom = maxZoom;
         this.dir = new File(app.getFilesDir(), "osexplorer"); // OS squares are shared by both maps
-        this.mDir = maxZoom >= 9 ? "m" : "m" + maxZoom;
+        this.mDir = "m" + minZoom + "_" + maxZoom;
     }
 
     void shutdown() { pool.shutdownNow(); }
@@ -99,13 +104,29 @@ class OsExplorerOverlay extends Overlay {
 
         int x0 = lonToX(west, z), x1 = lonToX(east, z), y0 = latToY(north, z), y1 = latToY(south, z);
         if ((long) (x1 - x0 + 1) * (y1 - y0 + 1) > 80) return; // zoomed too far out
+        // Zoomed far out beyond this map's scale: leave the ordinary map showing.
+        double mppHere = 156543.034 * Math.cos(Math.toRadians((north + south) / 2)) / (1 << z);
+        if (mppHere > RES[minZoom] * 6) return;
 
         for (int x = x0; x <= x1; x++) {
             for (int y = y0; y <= y1; y++) {
                 String k = z + "/" + x + "/" + y;
                 if (missing.contains(k)) continue;
                 Bitmap b = mem.get(k);
-                if (b == null) { request(z, x, y, k); continue; }
+                if (b == null) {
+                    request(z, x, y, k);
+                    // While it loads, stretch the matching quarter of the larger square, if we have it.
+                    Bitmap parent = mem.get((z - 1) + "/" + (x >> 1) + "/" + (y >> 1));
+                    if (parent != null) {
+                        int h = OUT / 2;
+                        android.graphics.Rect src = new android.graphics.Rect((x & 1) * h, (y & 1) * h, (x & 1) * h + h, (y & 1) * h + h);
+                        pj.toPixels(new GeoPoint(yToLat(y, z), xToLon(x, z)), pt);
+                        float l = pt.x, t = pt.y;
+                        pj.toPixels(new GeoPoint(yToLat(y + 1, z), xToLon(x + 1, z)), pt);
+                        c.drawBitmap(parent, src, new RectF(l, t, pt.x, pt.y), paint);
+                    }
+                    continue;
+                }
                 pj.toPixels(new GeoPoint(yToLat(y, z), xToLon(x, z)), pt);
                 float l = pt.x, t = pt.y;
                 pj.toPixels(new GeoPoint(yToLat(y + 1, z), xToLon(x + 1, z)), pt);
@@ -154,7 +175,7 @@ class OsExplorerOverlay extends Overlay {
         // OS zoom with pixels at least as fine as this square's.
         double latMid = yToLat(y + 0.5, z);
         double mpp = 156543.034 * Math.cos(Math.toRadians(latMid)) / (1 << z);
-        int bz = 0; // first OS zoom whose pixels are about as fine as this square's (or finer)
+        int bz = minZoom; // first zoom of this OS map whose pixels are about as fine as this square's
         while (bz < maxZoom && RES[bz] > mpp * 1.2) bz++;
         double res = RES[bz];
 

@@ -105,9 +105,9 @@ final class MapStyles {
             map.getOverlays().add(0, t);
         }
         // OS Explorer: rebuilt from OS's British-grid squares and laid over the Topo map.
-        if (style(c) == 6) map.getOverlays().add(0, new OsExplorerOverlay(c, map, osKey(c), 9));
+        if (style(c) == 6) map.getOverlays().add(0, OsExplorerOverlay.explorer(c, map, osKey(c)));
         // OS Landranger: the same, but stopping at the 1:50 000 map (zoom 6) however far you zoom in.
-        if (style(c) == 7) map.getOverlays().add(0, new OsExplorerOverlay(c, map, osKey(c), 6));
+        if (style(c) == 7) map.getOverlays().add(0, OsExplorerOverlay.landranger(c, map, osKey(c)));
         map.getOverlayManager().getTilesOverlay().setColorFilter(
                 prefs(c).getBoolean("night", false) ? NIGHT : null);
         map.getOverlayManager().getTilesOverlay().setLoadingBackgroundColor(0xFF0F1412);
