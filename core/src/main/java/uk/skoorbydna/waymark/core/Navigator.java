@@ -50,7 +50,8 @@ public final class Navigator {
 
     public final Route route;
     private final Mode mode;
-    private final boolean saver, turnAlerts;
+    private boolean saver;
+    private final boolean turnAlerts;
     private final boolean[] turnDone;
     private final State s = new State();
 
@@ -74,6 +75,12 @@ public final class Navigator {
     }
 
     public State state() { return s; }
+
+    /** Battery saver can be switched mid-walk; the GPS rate is worked out again straight away. */
+    public void setSaver(boolean on) {
+        saver = on;
+        s.intervalMs = suggestInterval();
+    }
 
     /** "walk" / "run" / "bike" → Mode. */
     public static Mode parseMode(String m) {

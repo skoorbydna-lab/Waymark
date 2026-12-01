@@ -140,6 +140,7 @@ public class NavService extends Service {
             };
         }
         interval = -1;
+        instance = this;
         request(nav != null ? nav.state().intervalMs : recordInterval());
         notifyListener();
         return START_NOT_STICKY;
@@ -165,6 +166,23 @@ public class NavService extends Service {
     }
 
     private boolean saver;
+    private static volatile NavService instance;
+
+    /** Battery saver changed in the menu: applies to the walk in progress, not just the next one. */
+    static void saverChanged(Context c) {
+        NavService s = instance;
+        if (s == null || !active) return;
+        s.saver = c.getSharedPreferences("waymark", MODE_PRIVATE).getBoolean("saver", true);
+        Navigator n = nav;
+        if (n != null) {
+            n.setSaver(s.saver);
+            s.request(n.state().intervalMs);
+        } else {
+            s.request(s.recordInterval());
+        }
+        Listener l = listener;
+        if (l != null) l.onNavUpdate();
+    }
 
     /** Pause button: time stops and nothing is recorded; navigation alerts carry on. */
     static void setPaused(Context c, boolean pause) {

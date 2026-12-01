@@ -342,7 +342,11 @@ public class MainActivity extends androidx.activity.ComponentActivity implements
             prefs.edit().putString("mode", Navigator.nextMode(prefs.getString("mode", "walk"))).apply();
             label.run();
         });
-        saver.setOnClickListener(v -> { prefs.edit().putBoolean("saver", !prefs.getBoolean("saver", true)).apply(); label.run(); });
+        saver.setOnClickListener(v -> {
+            prefs.edit().putBoolean("saver", !prefs.getBoolean("saver", true)).apply();
+            NavService.saverChanged(this);
+            label.run();
+        });
         turns.setOnClickListener(v -> { prefs.edit().putBoolean("turns", !prefs.getBoolean("turns", true)).apply(); label.run(); });
         units.setOnClickListener(v -> {
             prefs.edit().putBoolean("imperial", !prefs.getBoolean("imperial", false)).apply();
