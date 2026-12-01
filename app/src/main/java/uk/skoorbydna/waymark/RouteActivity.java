@@ -112,14 +112,14 @@ public class RouteActivity extends Activity implements NavService.Listener {
         for (int i = 0; i < route.lat.length; i++) pts.add(new GeoPoint(route.lat[i], route.lon[i]));
         Polyline casing = new Polyline(map);
         casing.setPoints(pts);
-        casing.getOutlinePaint().setColor(0xCC1A1206);
+        casing.getOutlinePaint().setColor(0x99FFFFFF); // soft white edge
         casing.getOutlinePaint().setStrokeWidth(dp(8));
         casing.getOutlinePaint().setStrokeCap(Paint.Cap.ROUND);
         casing.setInfoWindow(null);
         map.getOverlays().add(casing);
         Polyline line = new Polyline(map);
         line.setPoints(pts);
-        line.getOutlinePaint().setColor(Ui.ACCENT);
+        line.getOutlinePaint().setColor(0xB30A84FF);   // blue, slightly see-through
         line.getOutlinePaint().setStrokeWidth(dp(5));
         line.getOutlinePaint().setStrokeCap(Paint.Cap.ROUND);
         line.setInfoWindow(null);

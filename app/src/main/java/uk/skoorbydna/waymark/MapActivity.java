@@ -166,9 +166,9 @@ public class MapActivity extends Activity implements NavService.Listener {
         body.addView(frame, land ? new LinearLayout.LayoutParams(0, -1, 1.5f) : new LinearLayout.LayoutParams(-1, 0, 1));
         root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        // Planned route: bright blue with a white edge so it stands out on any map.
+        // Planned route: bright blue with a soft white edge, both slightly see-through.
         lineEdge = new Polyline(map);
-        lineEdge.getOutlinePaint().setColor(0xE6FFFFFF);
+        lineEdge.getOutlinePaint().setColor(0x99FFFFFF);
         lineEdge.getOutlinePaint().setStrokeWidth(dp(8));
         lineEdge.getOutlinePaint().setStrokeCap(Paint.Cap.ROUND);
         lineEdge.getOutlinePaint().setStrokeJoin(Paint.Join.ROUND);
@@ -176,7 +176,7 @@ public class MapActivity extends Activity implements NavService.Listener {
         map.getOverlays().add(lineEdge);
         line = new Polyline(map);
         Paint p = line.getOutlinePaint();
-        p.setColor(0xFF0A84FF);
+        p.setColor(0xB30A84FF); // blue, slightly see-through so the map shows through
         p.setStrokeWidth(dp(5));
         p.setStrokeCap(Paint.Cap.ROUND);
         p.setStrokeJoin(Paint.Join.ROUND);
