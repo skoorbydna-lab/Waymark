@@ -92,6 +92,15 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
         if (l != null) l.onNavUpdate();
     }
 
+    /** You've turned back early: jump to the nearest later part of the route near you. */
+    static boolean skipAhead() {
+        Navigator n = nav;
+        if (n == null || !n.skipAhead()) return false;
+        Listener l = listener;
+        if (l != null) l.onNavUpdate();
+        return true;
+    }
+
     static void stop(Context c) {
         c.startService(new Intent(c, NavService.class).setAction("stop"));
     }
@@ -209,6 +218,9 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
                 break;
             case Navigator.EV_BACK_ON_ROUTE:
                 text = "Back on route.";
+                break;
+            case Navigator.EV_SKIPPED:
+                text = "Turned back. Following the later part of the route.";
                 break;
             default:
                 text = "You have arrived.";

@@ -10,7 +10,7 @@ public final class Navigator {
 
     public enum Mode { WALK, RUN, BIKE }
 
-    public static final int EV_TURN = 1, EV_OFF_ROUTE = 2, EV_BACK_ON_ROUTE = 3, EV_ARRIVED = 4;
+    public static final int EV_TURN = 1, EV_OFF_ROUTE = 2, EV_BACK_ON_ROUTE = 3, EV_ARRIVED = 4, EV_SKIPPED = 5;
 
     public static final class Event {
         public final int type;
@@ -37,6 +37,7 @@ public final class Navigator {
     public static final long[] VIB_UTURN = {0, 150, 150, 150, 150, 150, 150, 150};
     public static final long[] VIB_OFF_ROUTE = {0, 700, 250, 700};
     public static final long[] VIB_BACK_ON = {0, 90};
+    public static final long[] VIB_SKIPPED = {0, 90, 120, 90};
     public static final long[] VIB_ARRIVED = {0, 200, 120, 200, 120, 600};
 
     public static long[] vibrationFor(Event e) {
@@ -44,6 +45,7 @@ public final class Navigator {
             case EV_TURN: return e.turn.isUTurn() ? VIB_UTURN : e.turn.isLeft() ? VIB_LEFT : VIB_RIGHT;
             case EV_OFF_ROUTE: return VIB_OFF_ROUTE;
             case EV_BACK_ON_ROUTE: return VIB_BACK_ON;
+            case EV_SKIPPED: return VIB_SKIPPED;
             default: return VIB_ARRIVED;
         }
     }
@@ -56,6 +58,7 @@ public final class Navigator {
     private final State s = new State();
 
     private boolean started;
+    private int reverseCount;
     private int suspectCount;
     private boolean suspect;
     private long lastOffAlert;
@@ -185,6 +188,7 @@ public final class Navigator {
         if (!s.offRoute) {
             s.along = hit[1];
             s.remaining = Math.max(0, route.length - s.along);
+            checkTurnedBack(px, py, threshold, events);
         }
 
         if (s.offRoute) {
@@ -239,6 +243,69 @@ public final class Navigator {
         long best = min;
         for (long st : steps) if (st <= ms && st >= min && st <= max) best = st;
         return best;
+    }
+
+    /** Compass bearing of the route at distance d along it. */
+    private double routeBearingAt(double d) {
+        double[] a = route.pointAt(d - 10), b = route.pointAt(d + 10);
+        return Route.bearing(a[0], a[1], b[0], b[1]);
+    }
+
+    /**
+     * Turned back early on an out-and-back (or any route that comes back past here)? If you've been heading
+     * the opposite way to the route for a couple of fixes, and a later part of the route passes right here
+     * going your way, jump to it – so "to go" and turn alerts follow the way back.
+     */
+    private void checkTurnedBack(double px, double py, double threshold, List<Event> events) {
+        if (Double.isNaN(s.heading)) return;
+        boolean reversed = Math.abs(Route.angleDiff(routeBearingAt(s.along), s.heading)) > 120;
+        reverseCount = reversed ? reverseCount + 1 : 0;
+        if (reverseCount < 2) return;
+        double[] alt = nearestGoingMyWay(px, py, s.along + 50, s.heading, threshold);
+        if (alt == null) return;
+        jumpTo(alt);
+        events.add(new Event(EV_SKIPPED, null, alt[1]));
+    }
+
+    /** Nearest later part of the route (beyond minAlong) within maxDist, optionally matching a heading. */
+    private double[] nearestGoingMyWay(double px, double py, double minAlong, double heading, double maxDist) {
+        double[] x = route.x, y = route.y, cum = route.cum;
+        double[] best = null;
+        for (int i = route.segmentAt(minAlong); i + 1 < x.length; i++) {
+            if (cum[i + 1] < minAlong) continue;
+            double[] h = nearest(px, py, i, i + 1);
+            if (h[0] > maxDist || h[1] < minAlong) continue;
+            if (!Double.isNaN(heading)) {
+                double segB = Route.bearing(x[i], y[i], x[i + 1], y[i + 1]);
+                if (Math.abs(Route.angleDiff(segB, heading)) > 60) continue;
+            }
+            if (best == null || h[0] < best[0] - 5) best = h;
+        }
+        return best;
+    }
+
+    private void jumpTo(double[] h) {
+        s.along = h[1];
+        s.remaining = Math.max(0, route.length - s.along);
+        s.nearX = h[2];
+        s.nearY = h[3];
+        reverseCount = 0;
+        for (int i = 0; i < turnDone.length; i++) if (route.turns.get(i).at < s.along - 15) turnDone[i] = true;
+    }
+
+    /**
+     * "Skip ahead": move to the nearest later part of the route close to where you are now (e.g. the way
+     * back when you've turned round early). Returns false if no later part of the route is nearby.
+     */
+    public boolean skipAhead() {
+        if (!s.hasFix) return false;
+        double[] alt = nearestGoingMyWay(s.x, s.y, s.along + 50, Double.NaN, 150);
+        if (alt == null) return false;
+        jumpTo(alt);
+        s.crossTrack = alt[0];
+        s.offRoute = false;
+        suspectCount = 0;
+        return true;
     }
 
     /** Returns {distance, along, nearX, nearY} for the nearest point on segments [from, to). */

@@ -190,6 +190,18 @@ public class RouteActivity extends Activity implements NavService.Listener {
         frame.addView(compass, cplp);
         // Tap the turn card to hide it too (tap ◎ or ⤢ to bring it back).
         card.setOnClickListener(v -> { cardHidden = true; card.setVisibility(View.GONE); });
+        // Long-press the card: turned back early? Skip ahead to the way back.
+        card.setOnLongClickListener(v -> {
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("Skip ahead?")
+                    .setMessage("Turned back early? This moves you to the nearest later part of the route where you are now (e.g. the way back on an out-and-back). It also happens on its own once you've walked back a little way.")
+                    .setPositiveButton("Skip ahead", (d, w) -> {
+                        if (!NavService.skipAhead())
+                            Toast.makeText(this, "No later part of the route is near here", Toast.LENGTH_LONG).show();
+                    })
+                    .setNegativeButton("Cancel", null).show();
+            return true;
+        });
         boolean land = getResources().getConfiguration().orientation
                 == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
         if (land) root.setOrientation(LinearLayout.HORIZONTAL);
