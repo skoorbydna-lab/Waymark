@@ -123,6 +123,7 @@ public class MapActivity extends Activity implements NavService.Listener {
         FrameLayout frame = new FrameLayout(this);
         map = new MapView(this);
         map.setMultiTouchControls(true);
+        map.getZoomController().setVisibility(org.osmdroid.views.CustomZoomButtonsController.Visibility.NEVER);
         map.setTilesScaledToDpi(true);
         map.getController().setZoom(6.0);
         map.getController().setCenter(new GeoPoint(53.3, -1.8)); // until GPS arrives
