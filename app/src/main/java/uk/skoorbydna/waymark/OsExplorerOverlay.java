@@ -55,11 +55,18 @@ class OsExplorerOverlay extends Overlay {
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Point pt = new Point();
 
-    OsExplorerOverlay(Context c, MapView map, String key) {
+    private final int maxZoom;   // finest OS zoom to use: 9 = Explorer 1:25 000, 6 = Landranger 1:50 000
+    private final String mDir;
+
+    OsExplorerOverlay(Context c, MapView map, String key) { this(c, map, key, 9); }
+
+    OsExplorerOverlay(Context c, MapView map, String key, int maxZoom) {
         this.app = c.getApplicationContext();
         this.map = map;
         this.key = key;
-        this.dir = new File(app.getFilesDir(), "osexplorer");
+        this.maxZoom = maxZoom;
+        this.dir = new File(app.getFilesDir(), "osexplorer"); // OS squares are shared by both maps
+        this.mDir = maxZoom >= 9 ? "m" : "m" + maxZoom;
     }
 
     void shutdown() { pool.shutdownNow(); }
@@ -128,7 +135,7 @@ class OsExplorerOverlay extends Overlay {
 
     /** A rebuilt square: from the store, or made from OS grid squares. Null if it's all empty. */
     private Bitmap load(int z, int x, int y) throws Exception {
-        File f = new File(dir, "m/" + z + "/" + x + "/" + y + ".png");
+        File f = new File(dir, mDir + "/" + z + "/" + x + "/" + y + ".png");
         if (f.exists()) {
             if (f.length() == 0) return null; // known empty
             return BitmapFactory.decodeFile(f.getPath());
@@ -148,7 +155,7 @@ class OsExplorerOverlay extends Overlay {
         double latMid = yToLat(y + 0.5, z);
         double mpp = 156543.034 * Math.cos(Math.toRadians(latMid)) / (1 << z);
         int bz = 0; // first OS zoom whose pixels are about as fine as this square's (or finer)
-        while (bz < RES.length - 1 && RES[bz] > mpp * 1.2) bz++;
+        while (bz < maxZoom && RES[bz] > mpp * 1.2) bz++;
         double res = RES[bz];
 
         // Where each control point of this square lands in OS grid pixels.

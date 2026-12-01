@@ -19,7 +19,7 @@ import java.util.List;
 
 /** The free map styles (no account or key needed) and the marked-trails overlay. */
 final class MapStyles {
-    static final String[] NAMES = {"Topo", "Street", "Cycle", "OS", "OpenCycle", "Outdoors", "OS Explorer"};
+    static final String[] NAMES = {"Topo", "Street", "Cycle", "OS", "OpenCycle", "Outdoors", "OS Explorer", "OS Landranger"};
 
     static final XYTileSource CYCLOSM = new XYTileSource("CyclOSM", 0, 20, 256, ".png", new String[]{
             "https://a.tile-cyclosm.openstreetmap.fr/cyclosm/",
@@ -39,7 +39,7 @@ final class MapStyles {
     /** Styles 3–5 need a free API key (entered in Settings, never stored in the code). */
     static boolean available(Context c, int s) {
         if (s <= 2) return true;
-        if (s == 3 || s == 6) return !osKey(c).isEmpty();
+        if (s == 3 || s == 6 || s == 7) return !osKey(c).isEmpty();
         return s < NAMES.length && !tfKey(c).isEmpty();
     }
 
@@ -81,7 +81,7 @@ final class MapStyles {
     static String attribution(Context c) {
         int s = style(c);
         String a = s == 1 ? "© OpenStreetMap contributors" : s == 2 ? "© CyclOSM · OSM contributors"
-                : s == 3 || s == 6 ? "Contains OS data © Crown copyright and database rights"
+                : s == 3 || s == 6 || s == 7 ? "Contains OS data © Crown copyright and database rights"
                 : s >= 4 ? "Maps © Thunderforest · Data © OpenStreetMap contributors"
                 : "© OpenStreetMap contributors · OpenTopoMap (CC-BY-SA)";
         if (prefs(c).getBoolean("trails", false)) a += " · waymarkedtrails.org";
@@ -105,7 +105,9 @@ final class MapStyles {
             map.getOverlays().add(0, t);
         }
         // OS Explorer: rebuilt from OS's British-grid squares and laid over the Topo map.
-        if (style(c) == 6) map.getOverlays().add(0, new OsExplorerOverlay(c, map, osKey(c)));
+        if (style(c) == 6) map.getOverlays().add(0, new OsExplorerOverlay(c, map, osKey(c), 9));
+        // OS Landranger: the same, but stopping at the 1:50 000 map (zoom 6) however far you zoom in.
+        if (style(c) == 7) map.getOverlays().add(0, new OsExplorerOverlay(c, map, osKey(c), 6));
         map.getOverlayManager().getTilesOverlay().setColorFilter(
                 prefs(c).getBoolean("night", false) ? NIGHT : null);
         map.getOverlayManager().getTilesOverlay().setLoadingBackgroundColor(0xFF0F1412);
