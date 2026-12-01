@@ -19,7 +19,10 @@ import java.util.List;
 
 /** The free map styles (no account or key needed) and the marked-trails overlay. */
 final class MapStyles {
-    static final String[] NAMES = {"Topo", "Street", "Cycle", "OS Outdoor", "OpenCycleMap", "TF Outdoors"};
+    // Internal style numbers (kept from older versions so saved settings still work). Offered now:
+    // 8 = OS (Outdoor › Landranger › Explorer by zoom), 0 = Topo, 5 = Thunderforest Outdoors, 4 = Thunderforest Cycle.
+    static final String[] NAMES = {"Topo", "Street", "Cycle", "OS", "TF Cycle", "TF Outdoors", "OS Explorer", "OS Landranger", "OS"};
+    static final int OS = 8, TOPO = 0, TF_OUTDOORS = 5, TF_CYCLE = 4;
 
     static final XYTileSource CYCLOSM = new XYTileSource("CyclOSM", 0, 20, 256, ".png", new String[]{
             "https://a.tile-cyclosm.openstreetmap.fr/cyclosm/",
@@ -38,16 +41,56 @@ final class MapStyles {
 
     /** Styles 3–5 need a free API key (entered in Settings, never stored in the code). */
     static boolean available(Context c, int s) {
-        if (s <= 2) return true;
-        if (s == 3) return !osKey(c).isEmpty();
-        return s < NAMES.length && !tfKey(c).isEmpty();
+        if (s == TOPO) return true;
+        if (s == OS) return !osKey(c).isEmpty();
+        if (s == TF_OUTDOORS || s == TF_CYCLE) return !tfKey(c).isEmpty();
+        return false;
     }
 
     static int style(Context c) {
         int s = prefs(c).getInt("style", 0);
-        if (s == 8 || s == 6 || s == 7) s = 3;   // phone's OS choice: OS Outdoor on the watch
-        if (s == 1 || s == 2) s = 0;
-        return s >= 0 && s < NAMES.length && available(c, s) ? s : 0;
+        if (s == 1 || s == 2) s = TOPO;            // Street / CyclOSM retired
+        if (s == 3 || s == 6 || s == 7) s = OS;    // the separate OS styles are now one OS choice
+        return available(c, s) ? s : TOPO;
+    }
+
+    /** Short name for buttons. */
+    static String label(Context c) { return NAMES[style(c)]; }
+
+    /** Map choice: OS, Topo, or Thunderforest (then Outdoors or Cycle). */
+    static void pick(android.app.Activity a, Runnable changed) {
+        java.util.List<String> names = new java.util.ArrayList<>();
+        java.util.List<Integer> ids = new java.util.ArrayList<>();
+        names.add("OS" + (available(a, OS) ? "  (Outdoor › Landranger › Explorer)" : "  – add an OS key in Settings"));
+        ids.add(OS);
+        names.add("Topo");
+        ids.add(TOPO);
+        names.add("Thunderforest" + (available(a, TF_OUTDOORS) ? "  › Outdoors / Cycle" : "  – add a Thunderforest key in Settings"));
+        ids.add(-1);
+        int cur = style(a);
+        int sel = cur == OS ? 0 : cur == TOPO ? 1 : 2;
+        new android.app.AlertDialog.Builder(a)
+                .setTitle("Map")
+                .setSingleChoiceItems(names.toArray(new String[0]), sel, (d, w) -> {
+                    int id = ids.get(w);
+                    if (id == -1) {
+                        if (!available(a, TF_OUTDOORS)) return;
+                        d.dismiss();
+                        String[] sub = {"Outdoors (walking)", "Cycle (OpenCycleMap)"};
+                        new android.app.AlertDialog.Builder(a).setTitle("Thunderforest")
+                                .setSingleChoiceItems(sub, cur == TF_CYCLE ? 1 : 0, (d2, w2) -> {
+                                    prefs(a).edit().putInt("style", w2 == 1 ? TF_CYCLE : TF_OUTDOORS).apply();
+                                    d2.dismiss();
+                                    changed.run();
+                                }).show();
+                        return;
+                    }
+                    if (!available(a, id)) return;
+                    prefs(a).edit().putInt("style", id).apply();
+                    d.dismiss();
+                    changed.run();
+                })
+                .show();
     }
 
     static int next(Context c, int cur) {
@@ -73,6 +116,7 @@ final class MapStyles {
         switch (s) {
             case 1: return TileSourceFactory.MAPNIK;
             case 2: return CYCLOSM;
+            case 8:
             case 3: return keyed("OS-Outdoor", 7, 20, "https://api.os.uk/maps/raster/v1/zxy/Outdoor_3857/", "?key=" + osKey(c));
             case 4: return keyed("TF-cycle", 0, 22, "https://tile.thunderforest.com/cycle/", "?apikey=" + tfKey(c));
             case 5: return keyed("TF-outdoors", 0, 22, "https://tile.thunderforest.com/outdoors/", "?apikey=" + tfKey(c));
@@ -83,7 +127,7 @@ final class MapStyles {
     static String attribution(Context c) {
         int s = style(c);
         String a = s == 1 ? "© OpenStreetMap contributors" : s == 2 ? "© CyclOSM · OSM contributors"
-                : s == 3 ? "Contains OS data © Crown copyright and database rights"
+                : s == 3 || s == 6 || s == 7 || s == 8 ? "Contains OS data © Crown copyright and database rights"
                 : s >= 4 ? "Maps © Thunderforest · Data © OpenStreetMap contributors"
                 : "© OpenStreetMap contributors · OpenTopoMap (CC-BY-SA)";
         if (prefs(c).getBoolean("trails", false)) a += " · waymarkedtrails.org";
@@ -94,7 +138,10 @@ final class MapStyles {
     static void apply(Context c, MapView map) {
         map.setTileSource(source(c, style(c)));
         List<Overlay> old = new ArrayList<>();
-        for (Overlay o : map.getOverlays()) if (o instanceof TilesOverlay) old.add(o);
+        for (Overlay o : map.getOverlays()) {
+            if (o instanceof TilesOverlay) old.add(o);
+            if (o instanceof OsExplorerOverlay) { ((OsExplorerOverlay) o).shutdown(); old.add(o); }
+        }
         map.getOverlays().removeAll(old);
         if (prefs(c).getBoolean("trails", false)) {
             boolean bike = "bike".equals(prefs(c).getString("mode", "walk"));
@@ -103,6 +150,9 @@ final class MapStyles {
             t.setLoadingLineColor(Color.TRANSPARENT);
             map.getOverlays().add(0, t);
         }
+        // OS Explorer: rebuilt from OS's British-grid squares and laid over the Topo map.
+        if (style(c) == OS) map.getOverlays().add(0, OsExplorerOverlay.auto(c, map, osKey(c)));
+
         map.getOverlayManager().getTilesOverlay().setColorFilter(
                 prefs(c).getBoolean("night", false) ? NIGHT : null);
         map.getOverlayManager().getTilesOverlay().setLoadingBackgroundColor(0xFF000000);

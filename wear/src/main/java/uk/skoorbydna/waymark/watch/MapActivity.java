@@ -37,7 +37,41 @@ import uk.skoorbydna.waymark.core.Route;
  * A plain map on the watch. Tiles come over the watch's own connection (phone, Wi-Fi or eSIM) and are
  * cached. GPS runs only while this screen is open, so it costs nothing once you leave it.
  */
-public class MapActivity extends Activity {
+public class MapActivity extends androidx.activity.ComponentActivity {
+
+    // Wrist down: an all-black screen (pixels off) and no GPS, instead of a dimmed copy of the map.
+    private boolean ambient;
+    private android.view.View rootView, blackView;
+    private final androidx.wear.ambient.AmbientLifecycleObserver.AmbientLifecycleCallback ambientCb =
+            new androidx.wear.ambient.AmbientLifecycleObserver.AmbientLifecycleCallback() {
+                @Override
+                public void onEnterAmbient(androidx.wear.ambient.AmbientLifecycleObserver.AmbientDetails details) {
+                    ambient = true;
+                    if (flp != null) flp.removeLocationUpdates(cb);
+                    map.onPause();
+                    if (getSharedPreferences("waymark", MODE_PRIVATE).getBoolean("wristOff", true)) {
+                        if (blackView == null) {
+                            blackView = new android.view.View(MapActivity.this);
+                            blackView.setBackgroundColor(Color.BLACK);
+                        }
+                        setContentView(blackView);
+                    }
+                }
+
+                @Override
+                public void onUpdateAmbient() { }
+
+                @Override
+                public void onExitAmbient() {
+                    ambient = false;
+                    if (rootView != null && rootView.getParent() == null) {
+                        if (blackView != null && blackView.getParent() != null) setContentView(rootView);
+                    }
+                    map.onResume();
+                    MapStyles.apply(MapActivity.this, map);
+                    if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) startGps();
+                }
+            };
 
     private MapView map;
     private Marker me;
@@ -165,6 +199,8 @@ public class MapActivity extends Activity {
         root.addView(attrib, alp);
 
         setContentView(root);
+        rootView = root;
+        getLifecycle().addObserver(androidx.wear.ambient.AmbientLifecycleObserverKt.AmbientLifecycleObserver(this, ambientCb));
     }
 
     /** The crown zooms the map. */
@@ -193,6 +229,7 @@ public class MapActivity extends Activity {
     }
 
     private void startGps() {
+        if (ambient) return;
         flp = LocationServices.getFusedLocationProviderClient(this);
         try {
             flp.requestLocationUpdates(new LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 3000).build(),
@@ -215,4 +252,11 @@ public class MapActivity extends Activity {
     }
 
     private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+
+    @Override
+    protected void onDestroy() {
+        for (org.osmdroid.views.overlay.Overlay o : map.getOverlays())
+            if (o instanceof OsExplorerOverlay) ((OsExplorerOverlay) o).shutdown();
+        super.onDestroy();
+    }
 }

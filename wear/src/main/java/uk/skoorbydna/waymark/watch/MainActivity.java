@@ -235,6 +235,8 @@ public class MainActivity extends androidx.activity.ComponentActivity implements
 
     private void dropNavMap() {
         if (navMap == null) return;
+        for (org.osmdroid.views.overlay.Overlay o : navMap.getOverlays())
+            if (o instanceof OsExplorerOverlay) ((OsExplorerOverlay) o).shutdown();
         navMap.onPause();
         navScreen.removeView(navMap);
         navMap.onDetach();
@@ -365,6 +367,7 @@ public class MainActivity extends androidx.activity.ComponentActivity implements
         Button mode = button("", 0xFF1A211D);
         Button units = button("", 0xFF1A211D);
         Button data = button("\u25A6  Data screen", 0xFF1A211D);
+        Button mapStyle = button("", 0xFF1A211D);
         Button mapUnder = button("", 0xFF1A211D);
         Button wrist = button("", 0xFF1A211D);
         Button autoP = button("", 0xFF1A211D);
@@ -373,6 +376,7 @@ public class MainActivity extends androidx.activity.ComponentActivity implements
             mode.setText("Activity: " + Navigator.modeLabel(prefs.getString("mode", "walk")));
             units.setText("Units: " + (prefs.getBoolean("imperial", false) ? "Miles" : "Km"));
             mapUnder.setText("Map under route: " + (prefs.getBoolean("mapUnder", true) ? "On" : "Off"));
+            mapStyle.setText("Map: " + MapStyles.label(this));
             wrist.setText("Wrist down: " + (prefs.getBoolean("wristOff", true) ? "Screen off" : "Dimmed"));
             autoP.setText("Auto-pause: " + (prefs.getBoolean("autoPause", false) ? "On" : "Off"));
             turns.setText("Turn buzzes: " + (prefs.getBoolean("turns", true) ? "On" : "Off"));
@@ -394,7 +398,9 @@ public class MainActivity extends androidx.activity.ComponentActivity implements
         label.run();
         list.addView(mode);
         list.addView(units);
+        mapStyle.setOnClickListener(v -> MapStyles.pick(this, label));
         list.addView(data);
+        list.addView(mapStyle);
         list.addView(mapUnder);
         list.addView(wrist);
         list.addView(autoP);
