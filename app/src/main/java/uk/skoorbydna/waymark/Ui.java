@@ -20,6 +20,17 @@ final class Ui {
 
     static final int PRIMARY = 0, SECONDARY = 1, DANGER = 2, GHOST = 3;
 
+    /**
+     * Caps the phone's text-size setting at 115% inside the app. With a large system font the buttons
+     * otherwise wrap onto 2–3 lines and the layout breaks. Used by every screen's attachBaseContext.
+     */
+    static Context capFont(Context c) {
+        android.content.res.Configuration cfg = new android.content.res.Configuration(c.getResources().getConfiguration());
+        if (cfg.fontScale <= 1.15f) return c;
+        cfg.fontScale = 1.15f;
+        return c.createConfigurationContext(cfg);
+    }
+
     static int dp(Context c, float v) { return Math.round(v * c.getResources().getDisplayMetrics().density); }
 
     static GradientDrawable rounded(Context c, int color, float radiusDp) {
@@ -38,7 +49,9 @@ final class Ui {
         b.setStateListAnimator(null);
         b.setMinHeight(dp(c, 44));
         b.setMinimumHeight(dp(c, 44));
-        b.setPadding(dp(c, 12), 0, dp(c, 12), 0);
+        b.setPadding(dp(c, 8), 0, dp(c, 8), 0);
+        b.setSingleLine(true);
+        b.setEllipsize(android.text.TextUtils.TruncateAt.END);
         int bg = style == PRIMARY ? ACCENT : style == DANGER ? RED : style == GHOST ? 0x00000000 : SURFACE2;
         b.setTextColor(style == PRIMARY || style == DANGER ? ON_ACCENT : style == GHOST ? ACCENT : TEXT);
         b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), rounded(c, bg, 12), rounded(c, 0xFFFFFFFF, 12)));

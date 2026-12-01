@@ -56,6 +56,12 @@ import uk.skoorbydna.waymark.core.Route;
  */
 public class MapActivity extends Activity implements NavService.Listener {
 
+    @Override
+    protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(Ui.capFont(base));
+    }
+
+
     private SharedPreferences prefs;
     private MapView map;
     private Marker me;

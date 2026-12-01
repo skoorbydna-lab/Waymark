@@ -39,6 +39,12 @@ import uk.skoorbydna.waymark.core.Units;
 /** A route: overview before you start, then turn-by-turn with live stats. */
 public class RouteActivity extends Activity implements NavService.Listener {
 
+    @Override
+    protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(Ui.capFont(base));
+    }
+
+
     private String id;
     private Route route;
     private MapView map;

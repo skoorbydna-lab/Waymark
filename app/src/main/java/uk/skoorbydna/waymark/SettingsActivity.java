@@ -19,6 +19,12 @@ import uk.skoorbydna.waymark.core.Units;
 
 public class SettingsActivity extends Activity {
 
+    @Override
+    protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(Ui.capFont(base));
+    }
+
+
     private SharedPreferences prefs;
     private Button units, mode, voice, style, trails, rotate, night, autoPause;
 

@@ -19,7 +19,7 @@ import java.util.List;
 
 /** The free map styles (no account or key needed) and the marked-trails overlay. */
 final class MapStyles {
-    static final String[] NAMES = {"Topo", "Street", "Cycle", "OS Outdoor", "OpenCycleMap", "TF Outdoors"};
+    static final String[] NAMES = {"Topo", "Street", "Cycle", "OS", "OpenCycle", "Outdoors"};
 
     static final XYTileSource CYCLOSM = new XYTileSource("CyclOSM", 0, 20, 256, ".png", new String[]{
             "https://a.tile-cyclosm.openstreetmap.fr/cyclosm/",

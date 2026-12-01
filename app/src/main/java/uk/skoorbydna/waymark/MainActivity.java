@@ -22,6 +22,12 @@ import uk.skoorbydna.waymark.core.Units;
 
 public class MainActivity extends Activity {
 
+    @Override
+    protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(Ui.capFont(base));
+    }
+
+
     private static final int PICK_GPX = 1;
     private LinearLayout list;
 
