@@ -91,7 +91,7 @@ public class SettingsActivity extends Activity {
         dataSection(col, "Phone data panel", "Fields under the map while navigating.", "phoneGrid", "phoneFields", 6, false);
         dataSection(col, "Watch data screen", "The stats page on the watch (tap the route view to get there).", "watchGrid", "watchFields", 4, true);
 
-        keyField(col, "OS Maps API key", "Unlocks the OS Outdoor map style (free key from osdatahub.os.uk).", "osKey");
+        keyField(col, "OS Maps API key", "Unlocks the OS and OS Explorer (1:25 000, with footpaths) map styles. Free key from osdatahub.os.uk; Explorer needs the Premium plan (free allowance).", "osKey");
         keyField(col, "Thunderforest API key", "Unlocks OpenCycleMap and Thunderforest Outdoors (free Hobby key from thunderforest.com).", "tfKey");
 
         TextView about = Ui.text(this, "", 12, Ui.MUTED, false);

@@ -1,0 +1,257 @@
+package uk.skoorbydna.waymark;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Point;
+import android.graphics.RectF;
+import android.util.LruCache;
+
+import org.osmdroid.util.BoundingBox;
+import org.osmdroid.util.GeoPoint;
+import org.osmdroid.views.MapView;
+import org.osmdroid.views.Projection;
+import org.osmdroid.views.overlay.Overlay;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import uk.skoorbydna.waymark.core.OsGrid;
+
+/**
+ * The OS Explorer (1:25 000 "Leisure") map. OS only supplies it on the British National Grid, so each
+ * square the app shows is rebuilt from the OS grid squares underneath it ("reprojected") and stored.
+ * Drawn as a layer over the normal map, so outside Great Britain the normal map still shows.
+ */
+class OsExplorerOverlay extends Overlay {
+
+    // OS Maps API, EPSG:27700 tile matrix (ZXY): origin and metres per pixel for zoom 0–9.
+    private static final double ORIGIN_X = -238375.0, ORIGIN_Y = 1376256.0;
+    private static final double[] RES = {896.0, 448.0, 224.0, 112.0, 56.0, 28.0, 14.0, 7.0, 3.5, 1.75};
+    private static final int OUT = 256;   // size of each rebuilt square
+    private static final int GRID = 16;   // reprojection control-point grid per square
+
+    private final Context app;
+    private final MapView map;
+    private final String key;
+    private final File dir;
+    private final LruCache<String, Bitmap> mem = new LruCache<String, Bitmap>(48 * 1024 * 1024) {
+        @Override
+        protected int sizeOf(String k, Bitmap b) { return b.getByteCount(); }
+    };
+    private final Set<String> pending = new HashSet<>();
+    private final Set<String> missing = new HashSet<>(); // squares with nothing to show (e.g. the sea)
+    private final ExecutorService pool = Executors.newFixedThreadPool(3);
+    private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final Point pt = new Point();
+
+    OsExplorerOverlay(Context c, MapView map, String key) {
+        this.app = c.getApplicationContext();
+        this.map = map;
+        this.key = key;
+        this.dir = new File(app.getFilesDir(), "osexplorer");
+    }
+
+    void shutdown() { pool.shutdownNow(); }
+
+    @Override
+    public void draw(Canvas c, MapView mv, boolean shadow) {
+        if (shadow) return;
+        Projection pj = mv.getProjection();
+        double zoom = mv.getZoomLevelDouble();
+        float density = mv.getResources().getDisplayMetrics().density;
+        // Pick a square size so each rebuilt square shows at 256–512 screen pixels.
+        int z = (int) Math.ceil(zoom + Math.log(density) / Math.log(2) - 1);
+        z = Math.max(5, Math.min(19, z));
+
+        BoundingBox bb = pj.getBoundingBox();
+        double dLat = (bb.getLatNorth() - bb.getLatSouth()) * 0.4, dLon = (bb.getLonEast() - bb.getLonWest()) * 0.4;
+        double north = Math.min(61, bb.getLatNorth() + dLat), south = Math.max(49.5, bb.getLatSouth() - dLat);
+        double west = Math.max(-9, bb.getLonWest() - dLon), east = Math.min(2.5, bb.getLonEast() + dLon);
+        if (north <= south || east <= west) return; // nowhere near Great Britain
+
+        int x0 = lonToX(west, z), x1 = lonToX(east, z), y0 = latToY(north, z), y1 = latToY(south, z);
+        if ((long) (x1 - x0 + 1) * (y1 - y0 + 1) > 80) return; // zoomed too far out
+
+        for (int x = x0; x <= x1; x++) {
+            for (int y = y0; y <= y1; y++) {
+                String k = z + "/" + x + "/" + y;
+                if (missing.contains(k)) continue;
+                Bitmap b = mem.get(k);
+                if (b == null) { request(z, x, y, k); continue; }
+                pj.toPixels(new GeoPoint(yToLat(y, z), xToLon(x, z)), pt);
+                float l = pt.x, t = pt.y;
+                pj.toPixels(new GeoPoint(yToLat(y + 1, z), xToLon(x + 1, z)), pt);
+                c.drawBitmap(b, null, new RectF(l, t, pt.x, pt.y), paint);
+            }
+        }
+    }
+
+    private void request(int z, int x, int y, String k) {
+        synchronized (pending) {
+            if (pending.contains(k)) return;
+            pending.add(k);
+        }
+        pool.execute(() -> {
+            try {
+                Bitmap b = load(z, x, y);
+                if (b == null) synchronized (missing) { missing.add(k); }
+                else mem.put(k, b);
+            } catch (Exception ignored) {
+                // Network trouble: try again next time it's drawn.
+            } finally {
+                synchronized (pending) { pending.remove(k); }
+                map.postInvalidate();
+            }
+        });
+    }
+
+    /** A rebuilt square: from the store, or made from OS grid squares. Null if it's all empty. */
+    private Bitmap load(int z, int x, int y) throws Exception {
+        File f = new File(dir, "m/" + z + "/" + x + "/" + y + ".png");
+        if (f.exists()) {
+            if (f.length() == 0) return null; // known empty
+            return BitmapFactory.decodeFile(f.getPath());
+        }
+        Bitmap out = build(z, x, y);
+        f.getParentFile().mkdirs();
+        if (out == null) {
+            new FileOutputStream(f).close();
+            return null;
+        }
+        try (FileOutputStream o = new FileOutputStream(f)) { out.compress(Bitmap.CompressFormat.PNG, 100, o); }
+        return out;
+    }
+
+    private Bitmap build(int z, int x, int y) throws Exception {
+        // OS zoom with pixels at least as fine as this square's.
+        double latMid = yToLat(y + 0.5, z);
+        double mpp = 156543.034 * Math.cos(Math.toRadians(latMid)) / (1 << z);
+        int bz = 0; // first OS zoom whose pixels are about as fine as this square's (or finer)
+        while (bz < RES.length - 1 && RES[bz] > mpp * 1.2) bz++;
+        double res = RES[bz];
+
+        // Where each control point of this square lands in OS grid pixels.
+        int n = GRID + 1;
+        double[] gx = new double[n * n], gy = new double[n * n];
+        for (int j = 0; j < n; j++) {
+            for (int i = 0; i < n; i++) {
+                double lat = yToLat(y + (double) j / GRID, z), lon = xToLon(x + (double) i / GRID, z);
+                double[] en = OsGrid.toGrid(lat, lon);
+                gx[j * n + i] = (en[0] - ORIGIN_X) / res;
+                gy[j * n + i] = (ORIGIN_Y - en[1]) / res;
+            }
+        }
+        // Outside the OS grid altogether?
+        double minE = Double.MAX_VALUE, maxE = -Double.MAX_VALUE, minN = Double.MAX_VALUE, maxN = -Double.MAX_VALUE;
+        for (int i = 0; i < gx.length; i++) {
+            double e = gx[i] * res + ORIGIN_X, nn = ORIGIN_Y - gy[i] * res;
+            minE = Math.min(minE, e); maxE = Math.max(maxE, e); minN = Math.min(minN, nn); maxN = Math.max(maxN, nn);
+        }
+        if (maxE < 0 || minE > 700000 || maxN < 0 || minN > 1300000) return null;
+
+        int[] px = new int[OUT * OUT];
+        java.util.Map<Long, int[]> srcCache = new java.util.HashMap<>();
+        boolean any = false;
+        for (int oy = 0; oy < OUT; oy++) {
+            double fy = (oy + 0.5) / OUT * GRID;
+            int jy = Math.min(GRID - 1, (int) fy);
+            double ty = fy - jy;
+            for (int ox = 0; ox < OUT; ox++) {
+                double fx = (ox + 0.5) / OUT * GRID;
+                int ix = Math.min(GRID - 1, (int) fx);
+                double tx = fx - ix;
+                int p00 = jy * n + ix, p10 = p00 + 1, p01 = p00 + n, p11 = p01 + 1;
+                double sx = (gx[p00] * (1 - tx) + gx[p10] * tx) * (1 - ty) + (gx[p01] * (1 - tx) + gx[p11] * tx) * ty;
+                double sy = (gy[p00] * (1 - tx) + gy[p10] * tx) * (1 - ty) + (gy[p01] * (1 - tx) + gy[p11] * tx) * ty;
+                int tX = (int) Math.floor(sx / 256), tY = (int) Math.floor(sy / 256);
+                long tk = ((long) tX << 32) ^ (tY & 0xffffffffL);
+                int[] src = srcCache.get(tk);
+                if (src == null && !srcCache.containsKey(tk)) {
+                    src = sourceTile(bz, tX, tY);
+                    srcCache.put(tk, src);
+                }
+                if (src == null) continue;
+                int lx = (int) (sx - tX * 256.0), ly = (int) (sy - tY * 256.0);
+                if (lx < 0 || ly < 0 || lx > 255 || ly > 255) continue;
+                px[oy * OUT + ox] = src[ly * 256 + lx];
+                any = true;
+            }
+        }
+        if (!any) return null;
+        Bitmap out = Bitmap.createBitmap(OUT, OUT, Bitmap.Config.ARGB_8888);
+        out.setPixels(px, 0, OUT, 0, 0, OUT, OUT);
+        return out;
+    }
+
+    /** Pixels of one OS grid square (downloaded once, then kept). Null if OS has nothing there. */
+    private int[] sourceTile(int z, int x, int y) throws Exception {
+        if (x < 0 || y < 0) return null;
+        File f = new File(dir, "b/" + z + "/" + x + "/" + y + ".png");
+        byte[] data;
+        if (f.exists()) {
+            if (f.length() == 0) return null;
+            data = readAll(new java.io.FileInputStream(f));
+        } else {
+            HttpURLConnection c = (HttpURLConnection) new URL("https://api.os.uk/maps/raster/v1/zxy/Leisure_27700/"
+                    + z + "/" + x + "/" + y + ".png?key=" + key).openConnection();
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(30000);
+            c.setRequestProperty("User-Agent", "Waymark/1.0 (personal walking app)");
+            int code = c.getResponseCode();
+            f.getParentFile().mkdirs();
+            if (code == 400 || code == 404) { // outside the map
+                c.disconnect();
+                new FileOutputStream(f).close();
+                return null;
+            }
+            if (code != 200) { c.disconnect(); throw new Exception("OS error " + code); }
+            try (InputStream in = c.getInputStream()) { data = readAll(in); } finally { c.disconnect(); }
+            try (FileOutputStream o = new FileOutputStream(f)) { o.write(data); }
+        }
+        Bitmap b = BitmapFactory.decodeByteArray(data, 0, data.length);
+        if (b == null) return null;
+        int[] px = new int[256 * 256];
+        if (b.getWidth() == 256 && b.getHeight() == 256) b.getPixels(px, 0, 256, 0, 0, 256, 256);
+        else {
+            Bitmap s = Bitmap.createScaledBitmap(b, 256, 256, true);
+            s.getPixels(px, 0, 256, 0, 0, 256, 256);
+        }
+        return px;
+    }
+
+    private static byte[] readAll(InputStream in) throws java.io.IOException {
+        try (InputStream i = in) {
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int r;
+            while ((r = i.read(buf)) > 0) bo.write(buf, 0, r);
+            return bo.toByteArray();
+        }
+    }
+
+    // ---- Web Mercator square maths.
+    private static int lonToX(double lon, int z) { return (int) Math.floor((lon + 180) / 360 * (1 << z)); }
+
+    private static int latToY(double lat, int z) {
+        double r = Math.toRadians(lat);
+        return (int) Math.floor((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * (1 << z));
+    }
+
+    private static double xToLon(double x, int z) { return x / (1 << z) * 360 - 180; }
+
+    private static double yToLat(double y, int z) {
+        double n = Math.PI - 2 * Math.PI * y / (1 << z);
+        return Math.toDegrees(Math.atan(Math.sinh(n)));
+    }
+}
