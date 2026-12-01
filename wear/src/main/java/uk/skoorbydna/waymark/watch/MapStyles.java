@@ -21,7 +21,7 @@ import java.util.List;
 final class MapStyles {
     // Internal style numbers (kept from older versions so saved settings still work). Offered now:
     // 8 = OS (Outdoor › Landranger › Explorer by zoom), 0 = Topo, 5 = Thunderforest Outdoors, 4 = Thunderforest Cycle.
-    static final String[] NAMES = {"Topo", "Street", "Cycle", "OS", "TF Cycle", "TF Outdoors", "OS Explorer", "OS Landranger", "OS"};
+    static final String[] NAMES = {"Topo", "Street", "Cycle", "OS Outdoor", "TF Cycle", "TF Outdoors", "OS Explorer", "OS Landranger", "OS auto"};
     static final int OS = 8, TOPO = 0, TF_OUTDOORS = 5, TF_CYCLE = 4;
 
     static final XYTileSource CYCLOSM = new XYTileSource("CyclOSM", 0, 20, 256, ".png", new String[]{
@@ -40,9 +40,12 @@ final class MapStyles {
     static String tfKey(Context c) { return prefs(c).getString("tfKey", "").trim(); }
 
     /** Styles 3–5 need a free API key (entered in Settings, never stored in the code). */
+    // Watch only: the three OS maps can also be chosen on their own (3 Outdoor, 7 Landranger, 6 Explorer).
+    static final int OS_OUTDOOR = 3, OS_EXPLORER = 6, OS_LANDRANGER = 7;
+
     static boolean available(Context c, int s) {
         if (s == TOPO) return true;
-        if (s == OS) return !osKey(c).isEmpty();
+        if (s == OS || s == OS_OUTDOOR || s == OS_EXPLORER || s == OS_LANDRANGER) return !osKey(c).isEmpty();
         if (s == TF_OUTDOORS || s == TF_CYCLE) return !tfKey(c).isEmpty();
         return false;
     }
@@ -50,7 +53,7 @@ final class MapStyles {
     static int style(Context c) {
         int s = prefs(c).getInt("style", 0);
         if (s == 1 || s == 2) s = TOPO;            // Street / CyclOSM retired
-        if (s == 3 || s == 6 || s == 7) s = OS;    // the separate OS styles are now one OS choice
+
         return available(c, s) ? s : TOPO;
     }
 
@@ -61,14 +64,14 @@ final class MapStyles {
     static void pick(android.app.Activity a, Runnable changed) {
         java.util.List<String> names = new java.util.ArrayList<>();
         java.util.List<Integer> ids = new java.util.ArrayList<>();
-        names.add("OS" + (available(a, OS) ? "  (Outdoor › Landranger › Explorer)" : "  – add an OS key in Settings"));
+        names.add("OS" + (available(a, OS) ? "  › Auto / Outdoor / Landranger / Explorer" : "  – add an OS key on the phone"));
         ids.add(OS);
         names.add("Topo");
         ids.add(TOPO);
         names.add("Thunderforest" + (available(a, TF_OUTDOORS) ? "  › Outdoors / Cycle" : "  – add a Thunderforest key in Settings"));
         ids.add(-1);
         int cur = style(a);
-        int sel = cur == OS ? 0 : cur == TOPO ? 1 : 2;
+        int sel = (cur == OS || cur == OS_OUTDOOR || cur == OS_EXPLORER || cur == OS_LANDRANGER) ? 0 : cur == TOPO ? 1 : 2;
         new android.app.AlertDialog.Builder(a)
                 .setTitle("Map")
                 .setSingleChoiceItems(names.toArray(new String[0]), sel, (d, w) -> {
@@ -86,6 +89,20 @@ final class MapStyles {
                         return;
                     }
                     if (!available(a, id)) return;
+                    if (id == OS) {
+                        d.dismiss();
+                        String[] sub = {"Auto (changes with zoom)", "OS Outdoor", "Landranger 1:50 000", "Explorer 1:25 000"};
+                        int[] subIds = {OS, OS_OUTDOOR, OS_LANDRANGER, OS_EXPLORER};
+                        int cs = 0;
+                        for (int i = 0; i < subIds.length; i++) if (subIds[i] == cur) cs = i;
+                        new android.app.AlertDialog.Builder(a).setTitle("OS map")
+                                .setSingleChoiceItems(sub, cs, (d2, w2) -> {
+                                    prefs(a).edit().putInt("style", subIds[w2]).apply();
+                                    d2.dismiss();
+                                    changed.run();
+                                }).show();
+                        return;
+                    }
                     prefs(a).edit().putInt("style", id).apply();
                     d.dismiss();
                     changed.run();
@@ -117,6 +134,8 @@ final class MapStyles {
             case 1: return TileSourceFactory.MAPNIK;
             case 2: return CYCLOSM;
             case 8:
+            case 6:
+            case 7:
             case 3: return keyed("OS-Outdoor", 7, 20, "https://api.os.uk/maps/raster/v1/zxy/Outdoor_3857/", "?key=" + osKey(c));
             case 4: return keyed("TF-cycle", 0, 22, "https://tile.thunderforest.com/cycle/", "?apikey=" + tfKey(c));
             case 5: return keyed("TF-outdoors", 0, 22, "https://tile.thunderforest.com/outdoors/", "?apikey=" + tfKey(c));
@@ -151,7 +170,10 @@ final class MapStyles {
             map.getOverlays().add(0, t);
         }
         // OS Explorer: rebuilt from OS's British-grid squares and laid over the Topo map.
-        if (style(c) == OS) map.getOverlays().add(0, OsExplorerOverlay.auto(c, map, osKey(c)));
+        int st = style(c);
+        if (st == OS) map.getOverlays().add(0, OsExplorerOverlay.auto(c, map, osKey(c)));
+        if (st == OS_EXPLORER) map.getOverlays().add(0, OsExplorerOverlay.explorer(c, map, osKey(c)));
+        if (st == OS_LANDRANGER) map.getOverlays().add(0, OsExplorerOverlay.landranger(c, map, osKey(c)));
 
         map.getOverlayManager().getTilesOverlay().setColorFilter(
                 prefs(c).getBoolean("night", false) ? NIGHT : null);
