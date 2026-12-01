@@ -148,9 +148,24 @@ public class MainActivity extends Activity {
             lp.bottomMargin = dp(10);
             list.addView(back, lp);
         }
-        List<String> ids = RouteStore.ids(this);
+        // Tabs: planned / imported routes, and recorded tracks.
+        LinearLayout tabs = new LinearLayout(this);
+        java.util.Set<String> rec = RouteStore.recordedIds(this);
+        List<String> all = RouteStore.ids(this);
+        int nRec = 0;
+        for (String i : all) if (rec.contains(i)) nRec++;
+        Button t0 = Ui.rowButton(tabs, "Routes (" + (all.size() - nRec) + ")", listTab == 0 ? Ui.PRIMARY : Ui.SECONDARY);
+        Button t1 = Ui.rowButton(tabs, "Recorded (" + nRec + ")", listTab == 1 ? Ui.PRIMARY : Ui.SECONDARY);
+        t0.setOnClickListener(v -> { listTab = 0; refresh(); });
+        t1.setOnClickListener(v -> { listTab = 1; refresh(); });
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, -2);
+        tlp.bottomMargin = dp(8);
+        list.addView(tabs, tlp);
+        List<String> ids = new java.util.ArrayList<>();
+        for (String i : all) if (rec.contains(i) == (listTab == 1)) ids.add(i);
         if (ids.isEmpty()) {
-            TextView t = Ui.text(this, "No routes yet.\nImport a GPX file or plan one on the map.", 15, Ui.MUTED, false);
+            TextView t = Ui.text(this, listTab == 1 ? "No recordings yet.\nTap \u25CF Record, or follow a route – tracks are saved here when you stop."
+                    : "No routes yet.\nImport a GPX file or plan one on the map.", 15, Ui.MUTED, false);
             t.setPadding(0, dp(40), 0, 0);
             t.setGravity(Gravity.CENTER);
             list.addView(t);
@@ -195,6 +210,8 @@ public class MainActivity extends Activity {
             list.addView(row, lp);
         }
     }
+
+    private static int listTab;
 
     private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 

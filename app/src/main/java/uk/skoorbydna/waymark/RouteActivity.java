@@ -224,7 +224,14 @@ public class RouteActivity extends Activity implements NavService.Listener {
         title.setPadding(dp(4), 0, dp(4), 0);
         subtitle = Ui.text(this, "", 13, Ui.MUTED, false);
         subtitle.setPadding(dp(4), 0, dp(4), dp(6));
-        sheet.addView(title);
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        titleRow.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        Button share = Ui.button(this, "\u21EA Share GPX", Ui.GHOST);
+        share.setTextSize(13);
+        share.setOnClickListener(v -> shareGpx());
+        titleRow.addView(share);
+        sheet.addView(titleRow);
         sheet.addView(subtitle);
 
         profile = new ElevationView(this, route);
@@ -346,6 +353,22 @@ public class RouteActivity extends Activity implements NavService.Listener {
         infoPanel.setVisibility(only ? View.GONE : View.VISIBLE);
         navBarView.setVisibility(only ? View.GONE : View.VISIBLE);
         hideBtn.setText(only ? "\u2921" : "\u2922");
+    }
+
+    /** Share the GPX (the original recording with times, if this is a recorded track) – e.g. to upload to Strava. */
+    private void shareGpx() {
+        try {
+            java.io.File f = RouteStore.shareableGpx(this, id);
+            android.net.Uri uri = androidx.core.content.FileProvider.getUriForFile(this, getPackageName() + ".files", f);
+            android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_SEND)
+                    .setType("application/gpx+xml")
+                    .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                    .putExtra(android.content.Intent.EXTRA_SUBJECT, route.name)
+                    .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(android.content.Intent.createChooser(i, "Share " + route.name));
+        } catch (Exception e) {
+            Toast.makeText(this, "Couldn't share: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
     }
 
     private void showProfile() {

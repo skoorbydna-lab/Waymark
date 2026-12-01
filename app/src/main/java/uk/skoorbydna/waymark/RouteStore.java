@@ -72,8 +72,70 @@ final class RouteStore {
         return id;
     }
 
+    // ---- Recorded tracks are kept apart from planned/imported routes, with their original GPX (with times).
+
+    private static android.content.SharedPreferences prefs(Context c) {
+        return c.getSharedPreferences("waymark", Context.MODE_PRIVATE);
+    }
+
+    static java.util.Set<String> recordedIds(Context c) {
+        migrate(c);
+        return new java.util.HashSet<>(prefs(c).getStringSet("recordedIds", new java.util.HashSet<>()));
+    }
+
+    static boolean isRecorded(Context c, String id) { return recordedIds(c).contains(id); }
+
+    static File gpxFile(Context c, String id) {
+        File f = new File(new File(c.getFilesDir(), "tracks"), id + ".gpx");
+        return f.exists() ? f : null;
+    }
+
+    /** Saves a recorded track: as a followable route, plus its GPX (with times), marked as recorded. */
+    static synchronized String saveRecorded(Context c, Route r, byte[] gpx) throws IOException {
+        String id = save(c, r);
+        File dir = new File(c.getFilesDir(), "tracks");
+        dir.mkdirs();
+        try (FileOutputStream o = new FileOutputStream(new File(dir, id + ".gpx"))) { o.write(gpx); }
+        java.util.Set<String> set = recordedIds(c);
+        set.add(id);
+        prefs(c).edit().putStringSet("recordedIds", set).apply();
+        return id;
+    }
+
+    /** Older versions didn't mark recordings: spot them by their "… 30 Nov 19:45" style names. */
+    private static void migrate(Context c) {
+        android.content.SharedPreferences p = prefs(c);
+        if (p.getBoolean("recMigrated", false)) return;
+        java.util.Set<String> set = new java.util.HashSet<>(p.getStringSet("recordedIds", new java.util.HashSet<>()));
+        java.util.regex.Pattern pat = java.util.regex.Pattern.compile(".* \\d{1,2} [A-Z][a-z]{2} \\d{2}:\\d{2}$");
+        for (String id : ids(c)) {
+            try { if (pat.matcher(load(c, id).name).matches()) set.add(id); } catch (Exception ignored) { }
+        }
+        p.edit().putStringSet("recordedIds", set).putBoolean("recMigrated", true).apply();
+    }
+
+    /** A GPX file to share: the original recording if there is one, otherwise made from the route. */
+    static File shareableGpx(Context c, String id) throws IOException {
+        File g = gpxFile(c, id);
+        if (g != null) return g;
+        Route r = load(c, id);
+        uk.skoorbydna.waymark.core.Track t = new uk.skoorbydna.waymark.core.Track();
+        for (int i = 0; i < r.lat.length; i++) t.add(r.lat[i], r.lon[i], r.ele[i], 0);
+        String xml = t.toGpx(r.name, "").replaceAll("<time>[^<]*</time>", "").replace("<type></type>", "");
+        File dir = new File(c.getCacheDir(), "share");
+        dir.mkdirs();
+        File f = new File(dir, r.name.replaceAll("[^A-Za-z0-9 _-]", "").trim().replace(' ', '_') + ".gpx");
+        if (f.getName().equals(".gpx")) f = new File(dir, "route.gpx");
+        try (FileOutputStream o = new FileOutputStream(f)) { o.write(xml.getBytes("UTF-8")); }
+        return f;
+    }
+
     static void delete(Context c, String id) {
         new File(dir(c), id + ".wpm").delete();
+        File g = gpxFile(c, id);
+        if (g != null) g.delete();
+        java.util.Set<String> set = recordedIds(c);
+        if (set.remove(id)) prefs(c).edit().putStringSet("recordedIds", set).apply();
         Uri u = new Uri.Builder().scheme("wear").path("/route/" + id).build();
         Wearable.getDataClient(c).deleteDataItems(u);
     }

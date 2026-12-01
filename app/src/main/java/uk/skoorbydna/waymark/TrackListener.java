@@ -36,12 +36,8 @@ public class TrackListener extends WearableListenerService {
                 try (InputStream in = Tasks.await(Wearable.getDataClient(this).getFdForAsset(a)).getInputStream()) {
                     gpx = RouteStore.readAll(in);
                 }
-                File dir = new File(getFilesDir(), "tracks");
-                dir.mkdirs();
-                String id = path.substring(path.lastIndexOf('/') + 1).replaceAll("[^A-Za-z0-9_-]", "");
-                try (FileOutputStream o = new FileOutputStream(new File(dir, id + ".gpx"))) { o.write(gpx); }
                 Route r = Route.parseGpx(new ByteArrayInputStream(gpx), m.getString("name", "Recorded"));
-                RouteStore.save(this, r);
+                RouteStore.saveRecorded(this, r, gpx);
                 // Tidy up: the track is stored on the phone now.
                 Wearable.getDataClient(this).deleteDataItems(uri);
             } catch (Exception ignored) { }

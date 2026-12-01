@@ -291,11 +291,7 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
         new Thread(() -> {
             try {
                 byte[] gpx = t.toGpx(name, type).getBytes("UTF-8");
-                java.io.File dir = new java.io.File(app.getFilesDir(), "tracks");
-                dir.mkdirs();
-                String id = "p" + Long.toString(System.currentTimeMillis(), 36);
-                try (java.io.FileOutputStream o = new java.io.FileOutputStream(new java.io.File(dir, id + ".gpx"))) { o.write(gpx); }
-                RouteStore.save(app, Route.parseGpx(new java.io.ByteArrayInputStream(gpx), name));
+                RouteStore.saveRecorded(app, Route.parseGpx(new java.io.ByteArrayInputStream(gpx), name), gpx);
             } catch (Exception ignored) { }
         }).start();
     }
