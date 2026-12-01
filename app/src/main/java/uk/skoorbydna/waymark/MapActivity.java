@@ -166,11 +166,20 @@ public class MapActivity extends Activity implements NavService.Listener {
         body.addView(frame, land ? new LinearLayout.LayoutParams(0, -1, 1.5f) : new LinearLayout.LayoutParams(-1, 0, 1));
         root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
 
+        // Planned route: bright blue with a white edge so it stands out on any map.
+        lineEdge = new Polyline(map);
+        lineEdge.getOutlinePaint().setColor(0xE6FFFFFF);
+        lineEdge.getOutlinePaint().setStrokeWidth(dp(8));
+        lineEdge.getOutlinePaint().setStrokeCap(Paint.Cap.ROUND);
+        lineEdge.getOutlinePaint().setStrokeJoin(Paint.Join.ROUND);
+        lineEdge.setInfoWindow(null);
+        map.getOverlays().add(lineEdge);
         line = new Polyline(map);
         Paint p = line.getOutlinePaint();
-        p.setColor(0xDDE65100);
+        p.setColor(0xFF0A84FF);
         p.setStrokeWidth(dp(5));
         p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeJoin(Paint.Join.ROUND);
         line.setInfoWindow(null);
         // Tap the planned line to add a point there, then tap where it should go.
         line.setOnClickListener((poly, mv, gp) -> {
@@ -180,7 +189,7 @@ public class MapActivity extends Activity implements NavService.Listener {
         });
         map.getOverlays().add(line);
         trackLine = new Polyline(map);
-        trackLine.getOutlinePaint().setColor(Ui.BLUE);
+        trackLine.getOutlinePaint().setColor(0xFFFF3DCB);
         trackLine.getOutlinePaint().setStrokeWidth(dp(5));
         trackLine.getOutlinePaint().setStrokeCap(Paint.Cap.ROUND);
         trackLine.setInfoWindow(null);
@@ -328,6 +337,7 @@ public class MapActivity extends Activity implements NavService.Listener {
 
     private int navBarIndex;
     private CompassButton compass;
+    private Polyline lineEdge;
     private LinearLayout recPanel, recGridBox;
     private DataGrid recGrid;
     private Button pauseRec, fullBtn;
@@ -747,6 +757,7 @@ public class MapActivity extends Activity implements NavService.Listener {
         List<GeoPoint> pts = new ArrayList<>();
         for (List<double[]> leg : legs) for (double[] q : leg) pts.add(new GeoPoint(q[0], q[1]));
         line.setPoints(pts);
+        lineEdge.setPoints(pts);
         for (Marker m : pointMarkers) map.getOverlays().remove(m);
         pointMarkers.clear();
         for (int i = 0; i < points.size(); i++) {
