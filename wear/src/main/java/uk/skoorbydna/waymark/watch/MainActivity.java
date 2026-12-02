@@ -139,7 +139,7 @@ public class MainActivity extends androidx.activity.ComponentActivity implements
         navView.setOnLongClickListener(v -> {
             boolean paused = NavService.stats != null && NavService.stats.paused;
             String[] items = {paused ? "\u25B6  Resume" : "\u23F8  Pause", "\u2630  Menu", "\u25A6  Data screen",
-                    "\u25CE  Map", "\u21B7  Skip ahead (turned back)", "\u25A0  Stop & save", "Cancel"};
+                    "\u25CE  Map", "\u21BB  Reroute", "\u21B7  Skip ahead (turned back)", "\u25A0  Stop & save", "Cancel"};
             new AlertDialog.Builder(this)
                     .setItems(items, (d, w) -> {
                         if (w == 0) { NavService.setPaused(this, !paused); navView.invalidate(); }
@@ -148,10 +148,17 @@ public class MainActivity extends androidx.activity.ComponentActivity implements
                         else if (w == 3) startActivity(new android.content.Intent(this, MapActivity.class));
                         else if (w == 4) {
                             if (NavService.nav == null) Toast.makeText(this, "Only when following a route", Toast.LENGTH_SHORT).show();
+                            else {
+                                Toast.makeText(this, "Finding a new route…", Toast.LENGTH_SHORT).show();
+                                NavService.reroute(this, (ok, msg) -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
+                            }
+                        }
+                        else if (w == 5) {
+                            if (NavService.nav == null) Toast.makeText(this, "Only when following a route", Toast.LENGTH_SHORT).show();
                             else if (!NavService.skipAhead()) Toast.makeText(this, "No later part of the route near here", Toast.LENGTH_LONG).show();
                             else navView.invalidate();
                         }
-                        else if (w == 5) NavService.stop(this);
+                        else if (w == 6) NavService.stop(this);
                     })
                     .show();
             return true;

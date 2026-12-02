@@ -61,7 +61,7 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
     }
 
     private long rate(Navigator.State s) {
-        if (uiVisible) return 1000;
+        if (uiVisible || "drive".equals(modeName)) return 1000;
         if (s == null) return "bike".equals(modeName) ? 2000 : 3000; // recording without a route
         return Math.min(s.intervalMs, 5000);
     }
@@ -193,7 +193,14 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
         List<Navigator.Event> evs = new ArrayList<>();
         Navigator.State s = n.update(l.getLatitude(), l.getLongitude(),
                 l.hasAccuracy() ? l.getAccuracy() : Float.NaN, l.getTime(), evs);
+        if (l.hasSpeed()) n.setSpeed(l.getSpeed());
         for (Navigator.Event e : evs) alert(e);
+        // Driving: a second, double beep just before the turn.
+        if ("drive".equals(modeName) && s.nextTurn != null && !s.offRoute && s.toNextTurn < 60 && s.toNextTurn > 0
+                && s.nextTurn.index != nowBeeped) {
+            nowBeeped = s.nextTurn.index;
+            beep(true);
+        }
         updateNote(s);
         notifyListener();
         if (s.arrived) {
@@ -205,7 +212,45 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
         request(rate(s));
     }
 
+    private int nowBeeped = -1;
+    private android.media.ToneGenerator tone;
+
+    /** Driving: one beep as a turn approaches, a double beep at the turn. */
+    private void beep(boolean twice) {
+        try {
+            if (tone == null) tone = new android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 90);
+            tone.startTone(twice ? android.media.ToneGenerator.TONE_PROP_BEEP2 : android.media.ToneGenerator.TONE_PROP_BEEP, 250);
+        } catch (Exception ignored) { }
+    }
+
+    interface Done { void done(boolean ok, String msg); }
+
+    /** Reroute (button): a new path from here back onto the route ahead, or to the destination when driving. */
+    static void reroute(Context c, Done cb) {
+        Navigator n = nav;
+        NavService svc = instance;
+        if (n == null || svc == null || !hasFix) { cb.done(false, "Need a GPS fix first"); return; }
+        final double along = n.state().along, la = lastLat, lo = lastLon;
+        new Thread(() -> {
+            try {
+                uk.skoorbydna.waymark.core.Route nr = uk.skoorbydna.waymark.core.Router.reroute(n.route, along, la, lo, n.mode());
+                nav = n.withRoute(nr);
+                svc.nowBeeped = -1;
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                    if (svc.voice && svc.ttsReady) svc.tts.speak("Rerouted.", TextToSpeech.QUEUE_FLUSH, null, "wm");
+                    Listener l = listener;
+                    if (l != null) l.onNavUpdate();
+                    cb.done(true, "Rerouted");
+                });
+            } catch (Exception e) {
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
+                        cb.done(false, "Couldn't reroute: " + (e.getMessage() == null ? "no connection" : e.getMessage())));
+            }
+        }).start();
+    }
+
     private void alert(Navigator.Event e) {
+        if ("drive".equals(modeName) && e.type == Navigator.EV_TURN) beep(false);
         Vibrator v = getSystemService(Vibrator.class);
         if (v != null && v.hasVibrator()) v.vibrate(VibrationEffect.createWaveform(Navigator.vibrationFor(e), -1));
         String text;
@@ -309,6 +354,7 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
         if (instance == this) instance = null;
         if (flp != null && cb != null) flp.removeLocationUpdates(cb);
         if (tts != null) tts.shutdown();
+        if (tone != null) tone.release();
         if (active) saveTrack();
         active = false;
         running = null;

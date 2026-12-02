@@ -8,7 +8,7 @@ import java.util.List;
  */
 public final class Navigator {
 
-    public enum Mode { WALK, RUN, BIKE }
+    public enum Mode { WALK, RUN, BIKE, DRIVE }
 
     public static final int EV_TURN = 1, EV_OFF_ROUTE = 2, EV_BACK_ON_ROUTE = 3, EV_ARRIVED = 4, EV_SKIPPED = 5;
 
@@ -90,22 +90,33 @@ public final class Navigator {
 
     /** Longest gap between GPS fixes on straight stretches, per level: [max battery, balanced, best]. */
     public static long maxIntervalFor(Mode m, int lv) {
-        long[] v = m == Mode.BIKE ? new long[]{10000, 5000, 2000}
+        long[] v = m == Mode.DRIVE ? new long[]{2000, 1000, 1000}
+                : m == Mode.BIKE ? new long[]{10000, 5000, 2000}
                 : m == Mode.RUN ? new long[]{15000, 8000, 3000} : new long[]{30000, 15000, 5000};
         return v[Math.max(0, Math.min(2, lv))];
     }
 
     /** GPS gap when recording without a route, per level. */
     public static long recordIntervalFor(Mode m, int lv) {
-        long[] v = m == Mode.BIKE ? new long[]{4000, 2000, 1000}
+        long[] v = m == Mode.DRIVE ? new long[]{2000, 1000, 1000}
+                : m == Mode.BIKE ? new long[]{4000, 2000, 1000}
                 : m == Mode.RUN ? new long[]{5000, 3000, 1000} : new long[]{10000, 5000, 2000};
         return v[Math.max(0, Math.min(2, lv))];
     }
 
-    /** "walk" / "run" / "bike" → Mode. */
+    /** A navigator for a new route (after rerouting), with the same activity and settings. */
+    public Navigator withRoute(Route r) {
+        Navigator n = new Navigator(r, mode, true, turnAlerts);
+        n.lastSpeed = lastSpeed;
+        n.setLevel(level);
+        return n;
+    }
+
+    /** "walk" / "run" / "bike" / "drive" → Mode. */
     public static Mode parseMode(String m) {
         if ("run".equals(m)) return Mode.RUN;
         if ("bike".equals(m)) return Mode.BIKE;
+        if ("drive".equals(m)) return Mode.DRIVE;
         return Mode.WALK;
     }
 
@@ -114,12 +125,20 @@ public final class Navigator {
     }
 
     public static String modeLabel(String m) {
-        return "run".equals(m) ? "Run" : "bike".equals(m) ? "Bike" : "Walk";
+        return "run".equals(m) ? "Run" : "bike".equals(m) ? "Bike" : "drive".equals(m) ? "Drive" : "Walk";
     }
 
-    public double warnDistance() { return mode == Mode.BIKE ? 100 : mode == Mode.RUN ? 60 : 35; }
+    public double warnDistance() {
+        if (mode == Mode.DRIVE) return Math.max(250, s.hasFix ? lastSpeed * 12 : 250); // ~12 s warning at speed
+        return mode == Mode.BIKE ? 100 : mode == Mode.RUN ? 60 : 35;
+    }
 
-    private long minInterval() { return mode == Mode.WALK ? 3000 : 2000; }
+    private double lastSpeed;
+
+    /** Current speed (m/s) from GPS, used to warn earlier for turns when driving fast. */
+    public void setSpeed(double mps) { if (!Double.isNaN(mps)) lastSpeed = mps; }
+
+    private long minInterval() { return mode == Mode.DRIVE ? 1000 : mode == Mode.WALK ? 3000 : 2000; }
 
     private long maxInterval() {
         return Math.max(minInterval(), maxIntervalFor(mode, level));
@@ -127,7 +146,7 @@ public final class Navigator {
 
     public Mode mode() { return mode; }
 
-    public double typicalSpeed() { return mode == Mode.BIKE ? 6.5 : mode == Mode.RUN ? 3.2 : 1.5; }
+    public double typicalSpeed() { return mode == Mode.DRIVE ? 15 : mode == Mode.BIKE ? 6.5 : mode == Mode.RUN ? 3.2 : 1.5; }
 
     /** Feed one GPS fix. Events (turns, off route …) are appended to {@code events}. */
     public State update(double lat, double lon, float accuracy, long timeMs, List<Event> events) {
@@ -143,7 +162,8 @@ public final class Navigator {
         }
 
         double acc = Float.isNaN(accuracy) || accuracy <= 0 ? 10 : accuracy;
-        double threshold = Math.max(35, Math.min(80, acc * 1.5));
+        double threshold = mode == Mode.DRIVE ? Math.max(50, Math.min(100, acc * 2))
+                : Math.max(35, Math.min(80, acc * 1.5));
 
         double[] hit;
         if (!started) {

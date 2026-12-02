@@ -74,6 +74,29 @@ public class NavService extends Service {
         c.startForegroundService(i);
     }
 
+    /** Reroute (menu): a new path from here back onto the route a little way ahead. Needs a connection. */
+    static void reroute(Context c, java.util.function.BiConsumer<Boolean, String> cb) {
+        Navigator n = nav;
+        if (n == null || !hasFix) { cb.accept(false, "Need a GPS fix first"); return; }
+        final double along = n.state().along, la = lastLat, lo = lastLon;
+        android.os.Handler main = new android.os.Handler(Looper.getMainLooper());
+        new Thread(() -> {
+            try {
+                Route nr = uk.skoorbydna.waymark.core.Router.reroute(n.route, along, la, lo, n.mode());
+                nav = n.withRoute(nr);
+                main.post(() -> {
+                    Vibrator v = c.getSystemService(Vibrator.class);
+                    if (v != null && v.hasVibrator()) v.vibrate(VibrationEffect.createWaveform(new long[]{0, 90, 120, 90}, -1));
+                    Listener l = listener;
+                    if (l != null) l.onNavUpdate();
+                    cb.accept(true, "Rerouted");
+                });
+            } catch (Exception e) {
+                main.post(() -> cb.accept(false, "Couldn't reroute: " + (e.getMessage() == null ? "no connection" : e.getMessage())));
+            }
+        }).start();
+    }
+
     /** You've turned back early: jump to the nearest later part of the route near you. */
     static boolean skipAhead() {
         Navigator n = nav;

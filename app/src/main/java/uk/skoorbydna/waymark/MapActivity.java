@@ -232,7 +232,11 @@ public class MapActivity extends Activity implements NavService.Listener {
             }
 
             @Override
-            public boolean longPressHelper(GeoPoint gp) { return false; }
+            public boolean longPressHelper(GeoPoint gp) {
+                if (planning || recording()) return false;
+                goHere(gp);
+                return true;
+            }
         }));
 
         LinearLayout panel = new LinearLayout(this);
@@ -390,6 +394,45 @@ public class MapActivity extends Activity implements NavService.Listener {
         if (navBarView != null) navBarView.setVisibility(full ? android.view.View.GONE : android.view.View.VISIBLE);
         fullBtn.setText(full ? "\u2921" : "\u2922");
         fullBtn.setVisibility(planning ? android.view.View.GONE : android.view.View.VISIBLE);
+    }
+
+    /** Long-press the map: get directions there by road (drive), path (walk) or cycle route, and start following. */
+    private void goHere(GeoPoint dest) {
+        if (NavService.active) {
+            Toast.makeText(this, "Stop the current route or recording first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (lastFix == null) {
+            Toast.makeText(this, "Waiting for GPS – try again in a moment", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] opts = {"\uD83D\uDE97  Drive here", "\uD83D\uDEB6  Walk here", "\uD83D\uDEB2  Cycle here"};
+        String[] modes = {"drive", "walk", "bike"};
+        final GeoPoint from = lastFix;
+        new AlertDialog.Builder(this)
+                .setTitle("Directions to here")
+                .setItems(opts, (d, w) -> {
+                    String mode = modes[w];
+                    Toast.makeText(this, "Finding a route…", Toast.LENGTH_SHORT).show();
+                    new Thread(() -> {
+                        try {
+                            String when = new java.text.SimpleDateFormat("d MMM HH:mm", Locale.UK).format(new java.util.Date());
+                            Route r = uk.skoorbydna.waymark.core.Router.to(
+                                    uk.skoorbydna.waymark.core.Navigator.modeLabel(mode) + " to here – " + when,
+                                    from.getLatitude(), from.getLongitude(), dest.getLatitude(), dest.getLongitude(),
+                                    uk.skoorbydna.waymark.core.Navigator.parseMode(mode));
+                            String id = RouteStore.save(this, r);
+                            runOnUiThread(() -> {
+                                NavService.start(this, id, mode, prefs.getBoolean("voice", true));
+                                startActivity(new Intent(this, RouteActivity.class).putExtra("id", id));
+                            });
+                        } catch (Exception e) {
+                            runOnUiThread(() -> Toast.makeText(this, "Couldn't find a route: "
+                                    + (e.getMessage() == null ? "no connection" : e.getMessage()), Toast.LENGTH_LONG).show());
+                        }
+                    }).start();
+                })
+                .show();
     }
 
     private static boolean recording() { return NavService.active && NavService.running == null; }

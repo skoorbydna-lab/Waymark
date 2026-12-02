@@ -47,6 +47,9 @@ public class RouteActivity extends Activity implements NavService.Listener {
 
     private String id;
     private Route route;
+    private Polyline casing, line;
+    private Button watchBtn;
+    private TextView speedBadge;
     private MapView map;
     private Marker me;
     private TextView attrib;
@@ -110,14 +113,14 @@ public class RouteActivity extends Activity implements NavService.Listener {
 
         List<GeoPoint> pts = new ArrayList<>();
         for (int i = 0; i < route.lat.length; i++) pts.add(new GeoPoint(route.lat[i], route.lon[i]));
-        Polyline casing = new Polyline(map);
+        casing = new Polyline(map);
         casing.setPoints(pts);
         casing.getOutlinePaint().setColor(0x99FFFFFF); // soft white edge
         casing.getOutlinePaint().setStrokeWidth(dp(8));
         casing.getOutlinePaint().setStrokeCap(Paint.Cap.ROUND);
         casing.setInfoWindow(null);
         map.getOverlays().add(casing);
-        Polyline line = new Polyline(map);
+        line = new Polyline(map);
         line.setPoints(pts);
         line.getOutlinePaint().setColor(0xB30A84FF);   // blue, slightly see-through
         line.getOutlinePaint().setStrokeWidth(dp(5));
@@ -211,6 +214,17 @@ public class RouteActivity extends Activity implements NavService.Listener {
         boolean land = getResources().getConfiguration().orientation
                 == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
         if (land) root.setOrientation(LinearLayout.HORIZONTAL);
+        speedBadge = Ui.text(this, "", 26, Ui.TEXT, true);
+        speedBadge.setGravity(Gravity.CENTER);
+        android.graphics.drawable.GradientDrawable sb = new android.graphics.drawable.GradientDrawable();
+        sb.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        sb.setColor(0xF01A211D);
+        sb.setStroke(dp(3), Ui.ACCENT);
+        speedBadge.setBackground(sb);
+        speedBadge.setVisibility(View.GONE);
+        FrameLayout.LayoutParams sblp = new FrameLayout.LayoutParams(dp(84), dp(84), Gravity.BOTTOM | Gravity.START);
+        sblp.setMargins(dp(12), 0, 0, dp(72));
+        frame.addView(speedBadge, sblp);
         root.addView(frame, land ? new LinearLayout.LayoutParams(0, -1, 1.4f) : new LinearLayout.LayoutParams(-1, 0, 1));
 
         // ---- Bottom sheet (a side panel in landscape).
@@ -255,7 +269,7 @@ public class RouteActivity extends Activity implements NavService.Listener {
         startBtn = Ui.rowButton(buttons, "Start", Ui.PRIMARY);
         modeBtn = Ui.rowButton(buttons, "", Ui.SECONDARY);
         profileBtn = Ui.rowButton(buttons, "Profile", Ui.SECONDARY);
-        Button watchBtn = Ui.rowButton(buttons, "⌚ Watch", Ui.SECONDARY);
+        watchBtn = Ui.rowButton(buttons, "⌚ Watch", Ui.SECONDARY);
         sheet.addView(buttons);
         if (land) {
             LinearLayout side = new LinearLayout(this);
@@ -307,14 +321,23 @@ public class RouteActivity extends Activity implements NavService.Listener {
                 map.setMapOrientation(0);
             } else {
                 if (!hasLocation()) { askPermissions(); return; }
-                NavService.start(this, id, prefs.getString("mode", "walk"), prefs.getBoolean("voice", true));
+                // Routes made with "Drive here" are followed in driving mode.
+                String mode = route.name.startsWith("Drive to here") ? "drive" : prefs.getString("mode", "walk");
+                NavService.start(this, id, mode, prefs.getBoolean("voice", true));
                 follow = true;
                 map.getController().setZoom(17.0);
             }
             v.postDelayed(this::onNavUpdate, 300);
         });
-        watchBtn.setOnClickListener(v -> RouteStore.sendToWatch(this, id, route,
-                (ok, msg) -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show()));
+        watchBtn.setOnClickListener(v -> {
+            if (navigating()) {
+                // Reroute: a fresh path from where you are back onto the route (or to the destination when driving).
+                Toast.makeText(this, "Finding a new route…", Toast.LENGTH_SHORT).show();
+                NavService.reroute(this, (ok, msg) -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
+                return;
+            }
+            RouteStore.sendToWatch(this, id, route, (ok, msg) -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
+        });
         modeBtn.setOnClickListener(v -> {
             if (navigating()) {
                 Stats pst = NavService.stats;
@@ -414,6 +437,24 @@ public class RouteActivity extends Activity implements NavService.Listener {
             if (title == null) return;
             boolean on = navigating();
             startBtn.setText(on ? "Stop" : "Start");
+            watchBtn.setText(on ? "\u21BB Reroute" : "\u231A Watch");
+            // After a reroute the service follows a new route: draw that one.
+            if (on && NavService.nav.route != route) {
+                route = NavService.nav.route;
+                java.util.List<GeoPoint> np = new java.util.ArrayList<>();
+                for (int i = 0; i < route.lat.length; i++) np.add(new GeoPoint(route.lat[i], route.lon[i]));
+                casing.setPoints(np);
+                line.setPoints(np);
+            }
+            boolean driving = on && NavService.nav.mode() == Navigator.Mode.DRIVE;
+            speedBadge.setVisibility(driving ? View.VISIBLE : View.GONE);
+            if (driving && NavService.stats != null) {
+                double v = NavService.stats.speed * (Units.imperial ? 2.236936 : 3.6);
+                android.text.SpannableString ss = new android.text.SpannableString(Math.round(v) + "\n" + (Units.imperial ? "mph" : "km/h"));
+                int cut = ss.toString().indexOf('\n');
+                ss.setSpan(new android.text.style.RelativeSizeSpan(0.45f), cut, ss.length(), 0);
+                speedBadge.setText(ss);
+            }
             startBtn.setBackground(Ui.button(this, "", on ? Ui.DANGER : Ui.PRIMARY).getBackground());
             Stats pst = NavService.stats;
             modeBtn.setText(on ? (pst != null && pst.paused ? "\u25B6 Resume" : "\u23F8 Pause") : Navigator.modeLabel(prefs.getString("mode", "walk")));
@@ -464,7 +505,9 @@ public class RouteActivity extends Activity implements NavService.Listener {
                 arrow.setText(t.arrow());
                 arrow.setTextColor(Ui.ACCENT);
                 cardMain.setText(Route.formatDistance(Math.max(0, s.toNextTurn)));
-                cardSub.setText(t.describe());
+                cardSub.setText(t.describe() + (NavService.nav.mode() == Navigator.Mode.DRIVE && NavService.stats != null
+                        ? "  ·  ETA " + new SimpleDateFormat("HH:mm", Locale.UK).format(new Date(System.currentTimeMillis()
+                        + NavService.stats.etaMs(s.remaining, NavService.nav.typicalSpeed()))) : ""));
             } else {
                 arrow.setText("↑");
                 arrow.setTextColor(Ui.ACCENT);
