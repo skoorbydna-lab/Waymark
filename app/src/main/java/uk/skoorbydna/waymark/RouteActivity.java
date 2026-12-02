@@ -226,10 +226,10 @@ public class RouteActivity extends Activity implements NavService.Listener {
         zoomOut = mapButton("\u2212", 24);
         autoBtn = mapButton("A", 17);
         mapBtn = mapButton("\uD83D\uDDFA", 18);
-        for (Button b : new Button[]{zoomIn, zoomOut, autoBtn, mapBtn}) {
+        for (Button zb : new Button[]{zoomIn, zoomOut, autoBtn, mapBtn}) {
             LinearLayout.LayoutParams zl = new LinearLayout.LayoutParams(dp(52), dp(52));
             zl.bottomMargin = dp(10);
-            zcol.addView(b, zl);
+            zcol.addView(zb, zl);
         }
         FrameLayout.LayoutParams zlp = new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL | Gravity.END);
         zlp.setMargins(0, dp(40), dp(12), 0);
