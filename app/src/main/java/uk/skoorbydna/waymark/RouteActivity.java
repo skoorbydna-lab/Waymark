@@ -51,6 +51,7 @@ public class RouteActivity extends Activity implements NavService.Listener {
     private Button watchBtn;
     private TextView speedBadge;
     private boolean drivingShown;
+    private LinearLayout titleRow;
     private MapView map;
     private Marker me;
     private TextView attrib;
@@ -239,7 +240,7 @@ public class RouteActivity extends Activity implements NavService.Listener {
         title.setPadding(dp(4), 0, dp(4), 0);
         subtitle = Ui.text(this, "", 13, Ui.MUTED, false);
         subtitle.setPadding(dp(4), 0, dp(4), dp(6));
-        LinearLayout titleRow = new LinearLayout(this);
+        titleRow = new LinearLayout(this);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
         titleRow.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         Button share = Ui.button(this, "\u21EA Share GPX", Ui.GHOST);
@@ -456,6 +457,9 @@ public class RouteActivity extends Activity implements NavService.Listener {
                 profile.setVisibility(driving ? View.GONE : (prefs.getBoolean("showProfile", false) ? View.VISIBLE : View.GONE));
                 profileBtn.setVisibility(driving ? View.GONE : View.VISIBLE);
                 modeBtn.setVisibility(driving ? View.GONE : View.VISIBLE);
+                // Driving: no route name / activity line above the numbers.
+                titleRow.setVisibility(driving ? View.GONE : View.VISIBLE);
+                subtitle.setVisibility(driving ? View.GONE : View.VISIBLE);
             }
             if (driving && NavService.stats != null) {
                 double v = NavService.stats.speed * (Units.imperial ? 2.236936 : 3.6);
@@ -485,7 +489,7 @@ public class RouteActivity extends Activity implements NavService.Listener {
             }
             Navigator.State s = NavService.nav.state();
             card.setVisibility(cardHidden ? View.GONE : View.VISIBLE);
-            subtitle.setText(Navigator.modeLabel(prefs.getString("mode", "walk")) + " · navigating");
+            subtitle.setText(Navigator.modeLabel(NavService.nav.mode().name().toLowerCase(Locale.UK)) + " · navigating");
             if (!s.hasFix) {
                 arrow.setText("◌");
                 arrow.setTextColor(Ui.MUTED);
