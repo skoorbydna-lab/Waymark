@@ -43,6 +43,8 @@ class CompassButton extends View {
             }
             map.invalidate();
             invalidate();
+            android.widget.Toast.makeText(c, host.headingUp() && !manual ? "Heading up – map turns with you" : "North up",
+                    android.widget.Toast.LENGTH_SHORT).show();
         });
         setContentDescription("Compass: tap for north up or heading up");
 

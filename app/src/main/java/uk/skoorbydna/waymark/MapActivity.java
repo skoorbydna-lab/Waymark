@@ -106,6 +106,8 @@ public class MapActivity extends Activity implements NavService.Listener {
                 centred = true;
                 map.getController().setZoom(15.0);
                 map.getController().setCenter(lastFix);
+            } else if (follow && !planning) {
+                map.getController().animateTo(lastFix);
             }
             map.invalidate();
         }
@@ -155,6 +157,24 @@ public class MapActivity extends Activity implements NavService.Listener {
         FrameLayout.LayoutParams fblp = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.END);
         fblp.setMargins(0, dp(68), dp(12), 0);
         frame.addView(fullBtn, fblp);
+        // Stay centred on me: on (orange) keeps the map following you; dragging the map turns it off.
+        followToggle = new android.widget.TextView(this);
+        followToggle.setText("\u25CE");
+        followToggle.setTextSize(22);
+        followToggle.setGravity(Gravity.CENTER);
+        android.graphics.drawable.GradientDrawable fg = new android.graphics.drawable.GradientDrawable();
+        fg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        fg.setColor(0xF01A211D);
+        followToggle.setBackground(fg);
+        FrameLayout.LayoutParams ftlp = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.END);
+        ftlp.setMargins(0, dp(124), dp(12), 0);
+        frame.addView(followToggle, ftlp);
+        followToggle.setOnClickListener(v -> {
+            follow = !follow;
+            if (follow && lastFix != null) map.getController().animateTo(lastFix);
+            Toast.makeText(this, follow ? "Staying centred on you" : "Map stays where you put it", Toast.LENGTH_SHORT).show();
+            showFollow();
+        });
         fullBtn.setOnClickListener(v -> {
             prefs.edit().putBoolean("mapFull", !prefs.getBoolean("mapFull", false)).apply();
             applyFull();
@@ -195,7 +215,7 @@ public class MapActivity extends Activity implements NavService.Listener {
         trackLine.setInfoWindow(null);
         map.getOverlays().add(trackLine);
         map.setOnTouchListener((v, e) -> {
-            if (e.getAction() == android.view.MotionEvent.ACTION_MOVE) follow = false;
+            if (e.getAction() == android.view.MotionEvent.ACTION_MOVE && follow) { follow = false; showFollow(); }
             return false;
         });
 
@@ -265,7 +285,7 @@ public class MapActivity extends Activity implements NavService.Listener {
                 })
                 .setNegativeButton("Keep going", null).show());
         dataBtn.setOnClickListener(v -> recGrid.edit());
-        centre2.setOnClickListener(v -> { follow = true; onNavUpdate(); });
+        centre2.setOnClickListener(v -> { follow = true; showFollow(); onNavUpdate(); });
         recBtn.setOnClickListener(v -> startRecording());
         selRow = new LinearLayout(this);
         Button del = btn(selRow, "Delete point");
@@ -301,6 +321,8 @@ public class MapActivity extends Activity implements NavService.Listener {
             } else { clearPlan(); NavBar.go(this, NavBar.MAP); }
         });
         centre.setOnClickListener(v -> {
+            follow = true;
+            showFollow();
             if (!prefs.getBoolean("rotate", true)) map.setMapOrientation(0);
             if (lastFix != null) map.getController().animateTo(lastFix);
             else Toast.makeText(this, "Waiting for GPS…", Toast.LENGTH_SHORT).show();
@@ -326,6 +348,7 @@ public class MapActivity extends Activity implements NavService.Listener {
 
         if (getIntent().getBooleanExtra("plan", false)) planning = true;
         refresh();
+        showFollow();
         if (!points.isEmpty()) {
             redraw(); // a plan carried over from before the screen turned
             map.addOnFirstLayoutListener((v, l, t, r, bt) -> {
@@ -338,6 +361,11 @@ public class MapActivity extends Activity implements NavService.Listener {
     private int navBarIndex;
     private CompassButton compass;
     private Polyline lineEdge;
+    private android.widget.TextView followToggle;
+
+    private void showFollow() {
+        if (followToggle != null) followToggle.setTextColor(follow ? Ui.ACCENT : Ui.MUTED);
+    }
     private LinearLayout recPanel, recGridBox;
     private DataGrid recGrid;
     private Button pauseRec, fullBtn;
