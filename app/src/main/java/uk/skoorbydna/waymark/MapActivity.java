@@ -64,7 +64,7 @@ public class MapActivity extends Activity implements NavService.Listener {
 
     private SharedPreferences prefs;
     private MapView map;
-    private Marker me;
+    private MeArrow me;
     private Polyline line;
     private TextView info;
     private LinearLayout browseRow, planRow1, planRow2;
@@ -97,6 +97,8 @@ public class MapActivity extends Activity implements NavService.Listener {
             lastFix = new GeoPoint(l.getLatitude(), l.getLongitude());
             me.setPosition(lastFix);
             me.setEnabled(true);
+            if (l.hasBearing() && l.hasSpeed() && l.getSpeed() > 0.8f) me.setHeading(l.getBearing());
+            offsetForHeadingUp();
             if (!planning && compass.autoRotate() && l.hasBearing() && l.hasSpeed() && l.getSpeed() > 0.8f) {
                 float target = -l.getBearing();
                 float diff = Math.abs(((target - map.getMapOrientation()) % 360 + 540) % 360 - 180);
@@ -219,7 +221,7 @@ public class MapActivity extends Activity implements NavService.Listener {
             return false;
         });
 
-        me = dot(new GeoPoint(0.0, 0.0), 0xFF1565C0, 9);
+        me = new MeArrow(this, 0xFF1565C0);
         me.setEnabled(false);
         map.getOverlays().add(me);
 
@@ -434,7 +436,7 @@ public class MapActivity extends Activity implements NavService.Listener {
                                     uk.skoorbydna.waymark.core.Navigator.modeLabel(mode) + " to here – " + when,
                                     from.getLatitude(), from.getLongitude(), dest.getLatitude(), dest.getLongitude(),
                                     uk.skoorbydna.waymark.core.Navigator.parseMode(mode));
-                            String id = RouteStore.save(this, r);
+                            String id = "drive".equals(mode) ? RouteStore.saveDrive(this, r) : RouteStore.save(this, r);
                             runOnUiThread(() -> {
                                 NavService.start(this, id, mode, prefs.getBoolean("voice", true));
                                 startActivity(new Intent(this, RouteActivity.class).putExtra("id", id));
@@ -446,6 +448,12 @@ public class MapActivity extends Activity implements NavService.Listener {
                     }).start();
                 })
                 .show();
+    }
+
+    /** Heading up: put me two-thirds of the way down, to show more of what's ahead. */
+    private void offsetForHeadingUp() {
+        int want = compass.autoRotate() && !planning ? map.getHeight() / 6 : 0;
+        if (map.getMapCenterOffsetY() != want) map.setMapCenterOffset(0, want);
     }
 
     private static boolean recording() { return NavService.active && NavService.running == null; }
@@ -492,6 +500,8 @@ public class MapActivity extends Activity implements NavService.Listener {
                 lastFix = g;
                 me.setPosition(g);
                 me.setEnabled(true);
+                if (NavService.stats != null) me.setHeading(NavService.stats.heading);
+                offsetForHeadingUp();
                 if (!centred) { centred = true; map.getController().setZoom(16.0); }
                 if (follow) map.getController().animateTo(g);
                 uk.skoorbydna.waymark.core.Stats st = NavService.stats;

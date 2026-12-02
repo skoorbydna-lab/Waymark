@@ -123,6 +123,7 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
         modeName = intent.getStringExtra("mode") == null ? "walk" : intent.getStringExtra("mode");
         Navigator.Mode mode = Navigator.parseMode(modeName);
         voice = intent.getBooleanExtra("voice", true);
+        muted = getSharedPreferences("waymark", MODE_PRIVATE).getBoolean("muted", false);
         nav = r == null ? null : new Navigator(r, mode, false, true);
         stats = new Stats();
         stats.autoPause = getSharedPreferences("waymark", MODE_PRIVATE).getBoolean("autoPause", false);
@@ -217,6 +218,7 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
 
     /** Driving: one beep as a turn approaches, a double beep at the turn. */
     private void beep(boolean twice) {
+        if (muted) return;
         try {
             if (tone == null) tone = new android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 90);
             tone.startTone(twice ? android.media.ToneGenerator.TONE_PROP_BEEP2 : android.media.ToneGenerator.TONE_PROP_BEEP, 250);
@@ -237,7 +239,7 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
                 nav = n.withRoute(nr);
                 svc.nowBeeped = -1;
                 new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
-                    if (svc.voice && svc.ttsReady) svc.tts.speak("Rerouted.", TextToSpeech.QUEUE_FLUSH, null, "wm");
+                    if (svc.voice && svc.ttsReady && !muted) svc.tts.speak("Rerouted.", TextToSpeech.QUEUE_FLUSH, null, "wm");
                     Listener l = listener;
                     if (l != null) l.onNavUpdate();
                     cb.done(true, "Rerouted");
@@ -270,7 +272,17 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
             default:
                 text = "You have arrived.";
         }
-        if (voice && ttsReady) tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "wm");
+        if (voice && ttsReady && !muted) tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "wm");
+    }
+
+    /** Mute button: no spoken directions or beeps (the phone still buzzes). */
+    static boolean muted;
+
+    static void setMuted(Context c, boolean m) {
+        muted = m;
+        c.getSharedPreferences("waymark", MODE_PRIVATE).edit().putBoolean("muted", m).apply();
+        NavService svc = instance;
+        if (m && svc != null && svc.tts != null) svc.tts.stop();
     }
 
     static String summary(Navigator.State s) {
@@ -329,6 +341,7 @@ public class NavService extends Service implements TextToSpeech.OnInitListener {
         final Track t = track;
         final Stats st = stats;
         if (t == null || t.size() < 2 || st.distance < 30) return;
+        if ("drive".equals(modeName)) return; // drives aren't recorded
         String when = new java.text.SimpleDateFormat("d MMM HH:mm", Locale.UK).format(new java.util.Date());
         final String name = (nav != null ? nav.route.name + " – " : Navigator.modeLabel(modeName) + " ") + when;
         final String type = "bike".equals(modeName) ? "cycling" : "run".equals(modeName) ? "running" : "walking";

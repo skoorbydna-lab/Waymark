@@ -34,7 +34,7 @@ final class RouteStore {
         List<String> out = new ArrayList<>();
         if (fs == null) return out;
         Arrays.sort(fs, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
-        for (File f : fs) if (f.getName().endsWith(".wpm")) out.add(f.getName().substring(0, f.getName().length() - 4));
+        for (File f : fs) if (f.getName().endsWith(".wpm") && !f.getName().startsWith("_")) out.add(f.getName().substring(0, f.getName().length() - 4));
         return out;
     }
 
@@ -70,6 +70,16 @@ final class RouteStore {
             o.write(r.toBytes());
         }
         return id;
+    }
+
+    /** Directions for a drive: kept only while driving, never listed or recorded. */
+    static final String DRIVE_ID = "_drive";
+
+    static String saveDrive(Context c, Route r) throws IOException {
+        try (FileOutputStream o = new FileOutputStream(new File(dir(c), DRIVE_ID + ".wpm"))) {
+            o.write(r.toBytes());
+        }
+        return DRIVE_ID;
     }
 
     // ---- Recorded tracks are kept apart from planned/imported routes, with their original GPX (with times).

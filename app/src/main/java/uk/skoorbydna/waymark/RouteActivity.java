@@ -53,7 +53,9 @@ public class RouteActivity extends Activity implements NavService.Listener {
     private boolean drivingShown;
     private LinearLayout titleRow;
     private MapView map;
-    private Marker me;
+    private MeArrow me;
+    private Button muteBtn;
+    private boolean wasNavigating;
     private TextView attrib;
     private BoundingBox box;
     private SharedPreferences prefs;
@@ -107,6 +109,19 @@ public class RouteActivity extends Activity implements NavService.Listener {
         double z = v < 9 ? 17 : v < 14 ? 16.5 : v < 20 ? 16 : v < 27 ? 15.5 : 15;
         if (s.nextTurn != null && s.toNextTurn < Math.max(200, v * 15)) z = Math.max(z, v < 20 ? 17.5 : 17);
         if (Math.abs(map.getZoomLevelDouble() - z) >= 0.4) map.getController().zoomTo(z, 900L);
+    }
+
+    private void showMute() {
+        muteBtn.setText(NavService.muted ? "\uD83D\uDD07" : "\uD83D\uDD0A");
+        GradientDrawable g = roundBg();
+        if (NavService.muted) g.setColor(Ui.RED);
+        muteBtn.setBackground(g);
+    }
+
+    /** Heading up while navigating: put me two-thirds of the way down, to show more of what's ahead. */
+    private void offsetForHeadingUp(boolean on) {
+        int want = on && compass.autoRotate() ? map.getHeight() / 6 : 0;
+        if (map.getMapCenterOffsetY() != want) map.setMapCenterOffset(0, want);
     }
 
     private void showAuto() {
@@ -177,7 +192,7 @@ public class RouteActivity extends Activity implements NavService.Listener {
         actual.getOutlinePaint().setStrokeCap(Paint.Cap.ROUND);
         actual.setInfoWindow(null);
         map.getOverlays().add(actual);
-        me = dot(pts.get(0), Ui.BLUE, 10);
+        me = new MeArrow(this, Ui.BLUE);
         me.setEnabled(false);
         map.getOverlays().add(me);
         probe = dot(pts.get(0), 0xFFFFFFFF, 7);
@@ -226,7 +241,8 @@ public class RouteActivity extends Activity implements NavService.Listener {
         zoomOut = mapButton("\u2212", 24);
         autoBtn = mapButton("A", 17);
         mapBtn = mapButton("\uD83D\uDDFA", 18);
-        for (Button zb : new Button[]{zoomIn, zoomOut, autoBtn, mapBtn}) {
+        muteBtn = mapButton("", 18);
+        for (Button zb : new Button[]{muteBtn, zoomIn, zoomOut, autoBtn, mapBtn}) {
             LinearLayout.LayoutParams zl = new LinearLayout.LayoutParams(dp(52), dp(52));
             zl.bottomMargin = dp(10);
             zcol.addView(zb, zl);
@@ -235,6 +251,13 @@ public class RouteActivity extends Activity implements NavService.Listener {
         zlp.setMargins(0, dp(40), dp(12), 0);
         frame.addView(zcol, zlp);
         autoBtn.setVisibility(View.GONE);
+        NavService.muted = prefs.getBoolean("muted", false);
+        showMute();
+        muteBtn.setOnClickListener(v -> {
+            NavService.setMuted(this, !NavService.muted);
+            showMute();
+            Toast.makeText(this, NavService.muted ? "Directions muted" : "Directions on", Toast.LENGTH_SHORT).show();
+        });
         autoZoom = prefs.getBoolean("autoZoom", true);
         showAuto();
         zoomIn.setOnClickListener(v -> {
@@ -530,6 +553,11 @@ public class RouteActivity extends Activity implements NavService.Listener {
                 line.setPoints(np);
             }
             boolean driving = on && NavService.nav.mode() == Navigator.Mode.DRIVE;
+            muteBtn.setVisibility(on ? View.VISIBLE : View.GONE);
+            offsetForHeadingUp(on);
+            // A drive isn't kept: once it stops, close it.
+            if (on) wasNavigating = true;
+            else if (wasNavigating && RouteStore.DRIVE_ID.equals(id)) { finish(); return; }
             speedBadge.setVisibility(driving ? View.VISIBLE : View.GONE);
             // Driving: keep it simple – speedo, arrival time and distance to go only.
             if (grid != null && driving != drivingShown) {
@@ -618,6 +646,8 @@ public class RouteActivity extends Activity implements NavService.Listener {
                 actual.setPoints(actualPts);
             }
             GeoPoint gp = toGeo(s.x, s.y);
+            Stats hs = NavService.stats;
+            me.setHeading(hs != null && !Double.isNaN(hs.heading) ? hs.heading : s.heading);
             me.setPosition(gp);
             me.setEnabled(true);
             if (follow) {

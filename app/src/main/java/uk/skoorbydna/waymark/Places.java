@@ -95,7 +95,7 @@ final class Places {
             try {
                 String label = "drive".equals(mode) ? "Drive to " : Navigator.modeLabel(mode) + " to ";
                 Route r = Router.to(label + name, fromLat, fromLon, lat, lon, Navigator.parseMode(mode));
-                String id = RouteStore.save(a, r);
+                String id = "drive".equals(mode) ? RouteStore.saveDrive(a, r) : RouteStore.save(a, r);
                 a.runOnUiThread(() -> {
                     NavService.start(a, id, mode, prefs(a).getBoolean("voice", true));
                     a.startActivity(new Intent(a, RouteActivity.class).putExtra("id", id).putExtra("mode", mode));
