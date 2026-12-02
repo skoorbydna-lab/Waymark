@@ -347,9 +347,13 @@ public class RouteActivity extends Activity implements NavService.Listener {
         titleRow = new LinearLayout(this);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
         titleRow.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        Button share = Ui.button(this, "\u21EA Share GPX", Ui.GHOST);
+        Button share = Ui.button(this, "\u21EA Share", Ui.GHOST);
         share.setTextSize(13);
-        share.setOnClickListener(v -> shareGpx());
+        share.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
+                .setTitle("Share " + route.name)
+                .setItems(new String[]{"\u231A  Send to Garmin Connect (as a course)", "\u21EA  Share GPX (Strava, email, Drive…)"},
+                        (d, w) -> { if (w == 0) sendToGarmin(); else shareGpx(); })
+                .show());
         titleRow.addView(share);
         sheet.addView(titleRow);
         sheet.addView(subtitle);
@@ -364,6 +368,11 @@ public class RouteActivity extends Activity implements NavService.Listener {
         oUp = Ui.stat(overview, "Climb");
         oDown = Ui.stat(overview, "Descent");
         sheet.addView(overview);
+        recBox = new LinearLayout(this);
+        recBox.setOrientation(LinearLayout.VERTICAL);
+        recBox.setVisibility(View.GONE);
+        sheet.addView(recBox);
+        if (RouteStore.isRecorded(this, id)) loadActivityStats();
 
         live = new LinearLayout(this);
         live.setOrientation(LinearLayout.VERTICAL);
@@ -484,6 +493,154 @@ public class RouteActivity extends Activity implements NavService.Listener {
         hideBtn.setText(only ? "\u2921" : "\u2922");
     }
 
+    private LinearLayout recBox;
+    private uk.skoorbydna.waymark.core.ActivityStats act;
+
+    private double splitLength() { return Units.imperial ? 1609.344 : 1000; }
+
+    /** Recorded activity: work out time, pace, max speed and splits from its GPX. */
+    private void loadActivityStats() {
+        java.io.File f = RouteStore.gpxFile(this, id);
+        if (f == null) return;
+        final double sl = splitLength();
+        new Thread(() -> {
+            try {
+                String gpx;
+                try (java.io.InputStream in = new java.io.FileInputStream(f)) { gpx = new String(RouteStore.readAll(in), "UTF-8"); }
+                uk.skoorbydna.waymark.core.ActivityStats a = uk.skoorbydna.waymark.core.ActivityStats.fromGpx(gpx, sl);
+                if (a == null) return;
+                runOnUiThread(() -> { act = a; showActivitySummary(); onNavUpdate(); });
+            } catch (Exception ignored) { }
+        }).start();
+    }
+
+    private String avgText(uk.skoorbydna.waymark.core.ActivityStats a, double mps) {
+        return a.cycling() ? Units.speed(mps) : Units.pace(mps);
+    }
+
+    private void showActivitySummary() {
+        recBox.removeAllViews();
+        LinearLayout row = new LinearLayout(this);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+        rlp.topMargin = dp(6);
+        Ui.stat(row, "Moving").setText(Units.duration(act.movingMs));
+        Ui.stat(row, act.cycling() ? "Avg speed" : "Avg pace").setText(avgText(act, act.movingSpeed()));
+        Ui.stat(row, "Max speed").setText(Units.speed(act.maxSpeed));
+        recBox.addView(row, rlp);
+        Button more = Ui.button(this, "\uD83D\uDCCA  All stats & splits", Ui.GHOST);
+        more.setTextSize(14);
+        more.setOnClickListener(v -> showActivityDetails());
+        recBox.addView(more, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void showActivityDetails() {
+        uk.skoorbydna.waymark.core.ActivityStats a = act;
+        if (a == null) return;
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(16), dp(8), dp(16), dp(16));
+        sv.addView(col);
+        String when = new java.text.SimpleDateFormat("EEE d MMM yyyy, HH:mm", Locale.UK).format(new java.util.Date(a.start));
+        col.addView(Ui.text(this, when, 14, Ui.MUTED, false));
+        String[][] cells = {
+                {"Distance", Units.distance(a.distance)},
+                {"Moving time", Units.duration(a.movingMs)},
+                {"Elapsed time", Units.duration(a.elapsedMs)},
+                {"Avg pace", Units.pace(a.movingSpeed())},
+                {"Avg speed", Units.speed(a.movingSpeed())},
+                {"Max speed", Units.speed(a.maxSpeed)},
+                {"Climb", Units.height(a.climb)},
+                {"Descent", Units.height(a.descent)},
+                {"Stopped", Units.duration(Math.max(0, a.elapsedMs - a.movingMs))},
+                {"Highest", Double.isNaN(a.maxEle) ? "–" : Units.height(a.maxEle)},
+                {"Lowest", Double.isNaN(a.minEle) ? "–" : Units.height(a.minEle)},
+                {"Overall avg", avgText(a, a.elapsedSpeed())},
+        };
+        for (int r = 0; r < cells.length; r += 3) {
+            LinearLayout row = new LinearLayout(this);
+            for (int c = r; c < r + 3; c++) Ui.stat(row, cells[c][0]).setText(cells[c][1]);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.topMargin = dp(8);
+            col.addView(row, lp);
+        }
+        if (!a.splits.isEmpty()) {
+            TextView h = Ui.text(this, "SPLITS (" + (Units.imperial ? "MILES" : "KM") + ")", 12, Ui.MUTED, true);
+            h.setLetterSpacing(0.1f);
+            h.setPadding(0, dp(16), 0, dp(4));
+            col.addView(h);
+            double best = 0;
+            for (uk.skoorbydna.waymark.core.ActivityStats.Split sp : a.splits) best = Math.max(best, sp.speed());
+            double sl = splitLength();
+            for (int i = 0; i < a.splits.size(); i++) {
+                uk.skoorbydna.waymark.core.ActivityStats.Split sp = a.splits.get(i);
+                LinearLayout row = new LinearLayout(this);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(0, dp(5), 0, dp(5));
+                boolean part = sp.distance < sl * 0.98;
+                TextView num = Ui.text(this, part ? String.format(Locale.UK, "%.2f", sp.distance / sl) : String.valueOf(i + 1), 14, Ui.MUTED, true);
+                row.addView(num, new LinearLayout.LayoutParams(dp(40), -2));
+                TextView val = Ui.text(this, avgText(a, sp.speed()), 15, Ui.TEXT, true);
+                row.addView(val, new LinearLayout.LayoutParams(dp(104), -2));
+                // Bar: longer = faster; the fastest split is orange.
+                FrameLayout barBox = new FrameLayout(this);
+                View bar = new View(this);
+                bar.setBackground(Ui.rounded(this, sp.speed() >= best - 1e-9 ? Ui.ACCENT : Ui.BLUE, 4));
+                barBox.addView(bar, new FrameLayout.LayoutParams(-1, dp(10), Gravity.CENTER_VERTICAL));
+                float frac = best > 0 ? (float) Math.max(0.08, sp.speed() / best) : 0;
+                LinearLayout barWrap = new LinearLayout(this);
+                barWrap.addView(barBox, new LinearLayout.LayoutParams(0, dp(12), frac));
+                barWrap.addView(new View(this), new LinearLayout.LayoutParams(0, dp(12), 1 - frac));
+                row.addView(barWrap, new LinearLayout.LayoutParams(0, -2, 1));
+                TextView el = Ui.text(this, "\u2191" + Math.round(Units.imperial ? sp.climb * 3.28084 : sp.climb)
+                        + " \u2193" + Math.round(Units.imperial ? sp.descent * 3.28084 : sp.descent), 12, Ui.MUTED, false);
+                el.setGravity(Gravity.END);
+                row.addView(el, new LinearLayout.LayoutParams(dp(84), -2));
+                col.addView(row);
+            }
+            TextView note = Ui.text(this, (a.cycling() ? "Speed" : "Pace") + " uses moving time. Climb per split in "
+                    + (Units.imperial ? "feet" : "metres") + ".", 12, Ui.MUTED, false);
+            note.setPadding(0, dp(8), 0, 0);
+            col.addView(note);
+        }
+        new android.app.AlertDialog.Builder(this).setTitle(route.name).setView(sv)
+                .setPositiveButton("Close", null).show();
+    }
+
+    /** Opens the GPX in the Garmin Connect app, which adds it as a course (then send it to your Garmin from there). */
+    private void sendToGarmin() {
+        android.net.Uri uri;
+        try {
+            java.io.File f = RouteStore.shareableGpx(this, id);
+            uri = androidx.core.content.FileProvider.getUriForFile(this, getPackageName() + ".files", f);
+        } catch (Exception e) {
+            Toast.makeText(this, "Couldn't make the GPX: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            return;
+        }
+        String garmin = "com.garmin.android.apps.connectmobile";
+        for (String type : new String[]{"application/gpx+xml", "application/octet-stream", "*/*"}) {
+            try {
+                android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_VIEW)
+                        .setDataAndType(uri, type)
+                        .setPackage(garmin)
+                        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivity(i);
+                Toast.makeText(this, "In Garmin Connect: save the course, then send it to your device", Toast.LENGTH_LONG).show();
+                return;
+            } catch (android.content.ActivityNotFoundException ignored) { }
+        }
+        try {
+            android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_SEND)
+                    .setType("application/gpx+xml")
+                    .setPackage(garmin)
+                    .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                    .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(i);
+        } catch (android.content.ActivityNotFoundException e) {
+            Toast.makeText(this, "Garmin Connect isn't installed – install it, or use Share GPX", Toast.LENGTH_LONG).show();
+        }
+    }
+
     /** Share the GPX (the original recording with times, if this is a recorded track) – e.g. to upload to Strava. */
     private void shareGpx() {
         try {
@@ -583,6 +740,7 @@ public class RouteActivity extends Activity implements NavService.Listener {
             Stats pst = NavService.stats;
             modeBtn.setText(on ? (pst != null && pst.paused ? "\u25B6 Resume" : "\u23F8 Pause") : Navigator.modeLabel(prefs.getString("mode", "walk")));
             overview.setVisibility(on ? View.GONE : View.VISIBLE);
+            recBox.setVisibility(on || act == null ? View.GONE : View.VISIBLE);
             live.setVisibility(on ? View.VISIBLE : View.GONE);
             if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
