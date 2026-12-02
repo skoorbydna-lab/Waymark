@@ -76,6 +76,45 @@ public class RouteActivity extends Activity implements NavService.Listener {
     private int actualShown;
     private View infoPanel, navBarView;
     private Button hideBtn;
+    private Button zoomIn, zoomOut, autoBtn, mapBtn;
+    private boolean autoZoom = true;
+    private boolean drivingMap; // which map choice is showing (driving has its own)
+
+    private boolean drivingNow() {
+        return navigating() && NavService.nav != null && NavService.nav.mode() == Navigator.Mode.DRIVE;
+    }
+
+    private void applyMap() {
+        drivingMap = drivingNow();
+        MapStyles.apply(this, map, drivingMap);
+        attrib.setText(MapStyles.attribution(this, drivingMap));
+    }
+
+    private Button mapButton(String label, float size) {
+        Button b = Ui.button(this, label, Ui.SECONDARY);
+        b.setTextSize(size);
+        b.setPadding(0, 0, 0, 0);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setBackground(roundBg());
+        return b;
+    }
+
+    /** Driving: zoom out as speed rises, zoom in for a junction that's coming up. */
+    private void autoZoom(Navigator.State s) {
+        Stats st = NavService.stats;
+        double v = st == null ? 0 : st.speed; // m/s
+        double z = v < 9 ? 17 : v < 14 ? 16.5 : v < 20 ? 16 : v < 27 ? 15.5 : 15;
+        if (s.nextTurn != null && s.toNextTurn < Math.max(200, v * 15)) z = Math.max(z, v < 20 ? 17.5 : 17);
+        if (Math.abs(map.getZoomLevelDouble() - z) >= 0.4) map.getController().zoomTo(z, 900L);
+    }
+
+    private void showAuto() {
+        autoBtn.setTextColor(autoZoom ? Ui.ON_ACCENT : Ui.TEXT);
+        GradientDrawable g = roundBg();
+        if (autoZoom) g.setColor(Ui.ACCENT);
+        autoBtn.setBackground(g);
+    }
     private CompassButton compass;
 
     private final android.os.Handler ticker = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -179,6 +218,48 @@ public class RouteActivity extends Activity implements NavService.Listener {
         FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM | Gravity.START);
         flp.setMargins(dp(12), 0, 0, dp(12));
         frame.addView(followBtn, flp);
+
+        // Easy zoom (+ / −), auto zoom (driving) and map choice, down the right-hand side.
+        LinearLayout zcol = new LinearLayout(this);
+        zcol.setOrientation(LinearLayout.VERTICAL);
+        zoomIn = mapButton("+", 24);
+        zoomOut = mapButton("\u2212", 24);
+        autoBtn = mapButton("A", 17);
+        mapBtn = mapButton("\uD83D\uDDFA", 18);
+        for (Button b : new Button[]{zoomIn, zoomOut, autoBtn, mapBtn}) {
+            LinearLayout.LayoutParams zl = new LinearLayout.LayoutParams(dp(52), dp(52));
+            zl.bottomMargin = dp(10);
+            zcol.addView(b, zl);
+        }
+        FrameLayout.LayoutParams zlp = new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL | Gravity.END);
+        zlp.setMargins(0, dp(40), dp(12), 0);
+        frame.addView(zcol, zlp);
+        autoBtn.setVisibility(View.GONE);
+        autoZoom = prefs.getBoolean("autoZoom", true);
+        showAuto();
+        zoomIn.setOnClickListener(v -> {
+            if (autoZoom && drivingNow()) { autoZoom = false; showAuto(); Toast.makeText(this, "Auto zoom off – tap A to turn it back on", Toast.LENGTH_SHORT).show(); }
+            map.getController().zoomIn(250L);
+        });
+        zoomOut.setOnClickListener(v -> {
+            if (autoZoom && drivingNow()) { autoZoom = false; showAuto(); Toast.makeText(this, "Auto zoom off – tap A to turn it back on", Toast.LENGTH_SHORT).show(); }
+            map.getController().zoomOut(250L);
+        });
+        autoBtn.setOnClickListener(v -> {
+            autoZoom = !autoZoom;
+            prefs.edit().putBoolean("autoZoom", autoZoom).apply();
+            showAuto();
+            Toast.makeText(this, autoZoom ? "Auto zoom on – zooms out at speed, in for junctions" : "Auto zoom off", Toast.LENGTH_SHORT).show();
+            if (autoZoom) { follow = true; onNavUpdate(); }
+        });
+        mapBtn.setOnClickListener(v -> {
+            boolean d = drivingNow();
+            MapStyles.pick(this, d, () -> {
+                applyMap();
+                Toast.makeText(this, (d ? "Driving map: " : "Map: ") + MapStyles.label(this, d), Toast.LENGTH_SHORT).show();
+                if (!d) SettingsActivity.pushToWatch(this);
+            });
+        });
 
         // Hide / show everything except the map.
         hideBtn = Ui.button(this, "\u2922", Ui.SECONDARY);
@@ -411,7 +492,7 @@ public class RouteActivity extends Activity implements NavService.Listener {
 
     private void labels() {
         modeBtn.setText(Navigator.modeLabel(prefs.getString("mode", "walk")));
-        attrib.setText(MapStyles.attribution(this));
+        attrib.setText(MapStyles.attribution(this, drivingMap));
     }
 
     private Marker dot(GeoPoint gp, int color, int radiusDp) {
@@ -460,7 +541,9 @@ public class RouteActivity extends Activity implements NavService.Listener {
                 // Driving: no route name / activity line above the numbers.
                 titleRow.setVisibility(driving ? View.GONE : View.VISIBLE);
                 subtitle.setVisibility(driving ? View.GONE : View.VISIBLE);
+                autoBtn.setVisibility(driving ? View.VISIBLE : View.GONE);
             }
+            if (driving != drivingMap) applyMap();
             if (driving && NavService.stats != null) {
                 double v = NavService.stats.speed * (Units.imperial ? 2.236936 : 3.6);
                 android.text.SpannableString ss = new android.text.SpannableString(Math.round(v) + "\n" + (Units.imperial ? "mph" : "km/h"));
@@ -539,6 +622,7 @@ public class RouteActivity extends Activity implements NavService.Listener {
             me.setEnabled(true);
             if (follow) {
                 map.getController().animateTo(gp);
+                if (driving && autoZoom) autoZoom(s);
                 Stats st = NavService.stats;
                 double hd = st != null && !Double.isNaN(st.heading) ? st.heading : s.heading;
                 if (compass.autoRotate() && !Double.isNaN(hd)) {
@@ -595,7 +679,7 @@ public class RouteActivity extends Activity implements NavService.Listener {
         super.onResume();
         if (map != null) {
             map.onResume();
-            MapStyles.apply(this, map); // settings may have changed
+            applyMap(); // settings may have changed
             labels();
             buildLive();
             ticker.post(tick);

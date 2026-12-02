@@ -26,7 +26,7 @@ public class SettingsActivity extends Activity {
 
 
     private SharedPreferences prefs;
-    private Button units, mode, voice, style, trails, rotate, night, autoPause;
+    private Button units, mode, voice, style, driveStyle, trails, rotate, night, autoPause;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -49,7 +49,8 @@ public class SettingsActivity extends Activity {
         mode = item(col, "Activity", "Sets turn-warning distance and GPS rate. Also sent to the watch.");
         autoPause = item(col, "Auto-pause", "Stops the Time clock when you stop moving for 10 s, and restarts it when you move. Also sent to the watch.");
         voice = item(col, "Voice directions (phone)", "Spoken turns and off-route warnings.");
-        style = item(col, "Map", "OS: OS Outdoor when zoomed out, then Landranger 1:50 000, then Explorer 1:25 000 as you zoom in (needs an OS key). Topo: free OpenTopoMap. Thunderforest: Outdoors or Cycle (needs a key). The watch uses the same map (OS shows as OS Outdoor there).");
+        style = item(col, "Map", "OS: OS Outdoor when zoomed out, then Landranger 1:50 000, then Explorer 1:25 000 as you zoom in (needs an OS key). Topo: free OpenTopoMap. Thunderforest: Outdoors or Cycle (needs a key). On OS you can choose Auto or fix it to Outdoor, Landranger or Explorer. The watch uses the same map.");
+        driveStyle = item(col, "Map for driving", "Driving keeps its own map choice, e.g. OS Outdoor for clear roads. You can also change it with the \uD83D\uDDFA button while driving.");
         rotate = item(col, "Map rotation", "Heading up turns the map to face the way you're going (phone and watch).");
         night = item(col, "Night map", "Darkens the map tiles to match the app (and saves watch battery on the map screen).");
         trails = item(col, "Marked trails overlay", "Shows waymarked walking routes (or cycle routes when the activity is Bike) on top of the map.");
@@ -66,6 +67,7 @@ public class SettingsActivity extends Activity {
             labels();
         });
         voice.setOnClickListener(v -> { prefs.edit().putBoolean("voice", !prefs.getBoolean("voice", true)).apply(); labels(); });
+        driveStyle.setOnClickListener(v -> MapStyles.pick(this, true, this::labels));
         style.setOnClickListener(v -> {
             MapStyles.pick(this, () -> { pushToWatch(this); labels(); });
             pushToWatch(this);
@@ -224,6 +226,7 @@ public class SettingsActivity extends Activity {
         mode.setText(Navigator.modeLabel(prefs.getString("mode", "walk")));
         voice.setText(prefs.getBoolean("voice", true) ? "On" : "Off");
         style.setText(MapStyles.label(this));
+        driveStyle.setText(MapStyles.label(this, true));
         trails.setText(prefs.getBoolean("trails", false) ? "On" : "Off");
         rotate.setText(prefs.getBoolean("rotate", true) ? "Heading up" : "North up");
         autoPause.setText(prefs.getBoolean("autoPause", false) ? "On" : "Off");
