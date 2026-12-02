@@ -24,13 +24,21 @@ final class DataGrid {
         this.box = box;
         this.prefs = a.getSharedPreferences("waymark", Activity.MODE_PRIVATE);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setOnClickListener(v -> edit());
+        box.setOnClickListener(v -> { if (fixed == null) edit(); });
+    }
+
+    private String[] fixed;
+
+    /** Use these fields instead of the chosen ones (e.g. driving), or null to go back. */
+    void setFixed(String[] f) {
+        fixed = f;
+        build();
     }
 
     void build() {
-        int size = prefs.getInt("phoneGrid", 6);
+        int size = fixed != null ? fixed.length : prefs.getInt("phoneGrid", 6);
         String mode = prefs.getString("mode", "walk");
-        String[] f = Fields.parse(prefs.getString("phoneFields", ""), size, mode);
+        String[] f = fixed != null ? fixed : Fields.parse(prefs.getString("phoneFields", ""), size, mode);
         String k = size + ":" + Fields.join(f);
         if (k.equals(key)) return;
         key = k;
@@ -45,7 +53,7 @@ final class DataGrid {
             values[i] = Ui.stat(row, Fields.label(f[i]));
             values[i].setTextSize(sp);
             if ("togo".equals(f[i]) || "nextturn".equals(f[i])) values[i].setTextColor(Ui.ACCENT);
-            ((android.view.View) values[i].getParent()).setOnClickListener(v -> edit());
+            ((android.view.View) values[i].getParent()).setOnClickListener(v -> { if (fixed == null) edit(); });
         }
     }
 

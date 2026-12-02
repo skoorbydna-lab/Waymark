@@ -50,6 +50,7 @@ public class RouteActivity extends Activity implements NavService.Listener {
     private Polyline casing, line;
     private Button watchBtn;
     private TextView speedBadge;
+    private boolean drivingShown;
     private MapView map;
     private Marker me;
     private TextView attrib;
@@ -448,6 +449,14 @@ public class RouteActivity extends Activity implements NavService.Listener {
             }
             boolean driving = on && NavService.nav.mode() == Navigator.Mode.DRIVE;
             speedBadge.setVisibility(driving ? View.VISIBLE : View.GONE);
+            // Driving: keep it simple – speedo, arrival time and distance to go only.
+            if (grid != null && driving != drivingShown) {
+                drivingShown = driving;
+                grid.setFixed(driving ? new String[]{"arrive", "togo"} : null);
+                profile.setVisibility(driving ? View.GONE : (prefs.getBoolean("showProfile", false) ? View.VISIBLE : View.GONE));
+                profileBtn.setVisibility(driving ? View.GONE : View.VISIBLE);
+                modeBtn.setVisibility(driving ? View.GONE : View.VISIBLE);
+            }
             if (driving && NavService.stats != null) {
                 double v = NavService.stats.speed * (Units.imperial ? 2.236936 : 3.6);
                 android.text.SpannableString ss = new android.text.SpannableString(Math.round(v) + "\n" + (Units.imperial ? "mph" : "km/h"));
@@ -505,9 +514,7 @@ public class RouteActivity extends Activity implements NavService.Listener {
                 arrow.setText(t.arrow());
                 arrow.setTextColor(Ui.ACCENT);
                 cardMain.setText(Route.formatDistance(Math.max(0, s.toNextTurn)));
-                cardSub.setText(t.describe() + (NavService.nav.mode() == Navigator.Mode.DRIVE && NavService.stats != null
-                        ? "  ·  ETA " + new SimpleDateFormat("HH:mm", Locale.UK).format(new Date(System.currentTimeMillis()
-                        + NavService.stats.etaMs(s.remaining, NavService.nav.typicalSpeed()))) : ""));
+                cardSub.setText(t.describe());
             } else {
                 arrow.setText("↑");
                 arrow.setTextColor(Ui.ACCENT);
