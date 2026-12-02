@@ -324,7 +324,7 @@ public class RouteActivity extends Activity implements NavService.Listener {
             } else {
                 if (!hasLocation()) { askPermissions(); return; }
                 // Routes made with "Drive here" are followed in driving mode.
-                String mode = route.name.startsWith("Drive to here") ? "drive" : prefs.getString("mode", "walk");
+                String mode = route.name.startsWith("Drive to ") ? "drive" : prefs.getString("mode", "walk");
                 NavService.start(this, id, mode, prefs.getBoolean("voice", true));
                 follow = true;
                 map.getController().setZoom(17.0);

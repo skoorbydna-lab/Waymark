@@ -46,6 +46,12 @@
         </activity>
 
         <activity
+            android:name=".DriveActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".SettingsActivity"
             android:exported="false"
             android:launchMode="singleTop" />

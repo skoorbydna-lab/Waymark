@@ -398,21 +398,34 @@ public class MapActivity extends Activity implements NavService.Listener {
 
     /** Long-press the map: get directions there by road (drive), path (walk) or cycle route, and start following. */
     private void goHere(GeoPoint dest) {
-        if (NavService.active) {
-            Toast.makeText(this, "Stop the current route or recording first", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        if (lastFix == null) {
-            Toast.makeText(this, "Waiting for GPS – try again in a moment", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        String[] opts = {"\uD83D\uDE97  Drive here", "\uD83D\uDEB6  Walk here", "\uD83D\uDEB2  Cycle here"};
-        String[] modes = {"drive", "walk", "bike"};
+        String[] opts = {"\uD83D\uDE97  Drive here", "\uD83D\uDEB6  Walk here", "\uD83D\uDEB2  Cycle here", "\u2605  Save this place"};
+        String[] modes = {"drive", "walk", "bike", "save"};
         final GeoPoint from = lastFix;
         new AlertDialog.Builder(this)
                 .setTitle("Directions to here")
                 .setItems(opts, (d, w) -> {
                     String mode = modes[w];
+                    if ("save".equals(mode)) {
+                        android.widget.EditText e = new android.widget.EditText(this);
+                        e.setHint("Name, e.g. Home");
+                        e.setSingleLine(true);
+                        new AlertDialog.Builder(this).setTitle("Save place").setView(e)
+                                .setPositiveButton("Save", (d2, w2) -> {
+                                    String n = e.getText().toString().trim();
+                                    Places.add(this, n.isEmpty() ? "Saved place" : n, dest.getLatitude(), dest.getLongitude());
+                                    Toast.makeText(this, "Saved – find it in Drive", Toast.LENGTH_SHORT).show();
+                                })
+                                .setNegativeButton("Cancel", null).show();
+                        return;
+                    }
+                    if (NavService.active) {
+                        Toast.makeText(this, "Stop the current route or recording first", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if (from == null) {
+                        Toast.makeText(this, "Waiting for GPS – try again in a moment", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
                     Toast.makeText(this, "Finding a route…", Toast.LENGTH_SHORT).show();
                     new Thread(() -> {
                         try {

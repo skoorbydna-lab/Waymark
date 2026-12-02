@@ -150,6 +150,15 @@ final class Ui {
         when.addView(day);
         when.addView(date);
         row.addView(when);
+        // Settings, next to the date.
+        TextView gear = text(a, "\u2699", 24, MUTED, false);
+        gear.setGravity(Gravity.CENTER);
+        gear.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), null, rounded(a, 0xFFFFFFFF, 22)));
+        gear.setContentDescription("Settings");
+        gear.setOnClickListener(v -> NavBar.go(a, NavBar.SETTINGS));
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(dp(a, 44), dp(a, 44));
+        glp.leftMargin = dp(a, 10);
+        row.addView(gear, glp);
         h.addView(row);
 
         View line = new View(a);

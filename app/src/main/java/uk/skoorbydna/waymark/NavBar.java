@@ -7,13 +7,13 @@ import android.widget.LinearLayout;
 
 /** The bar of page buttons shown at the bottom of every screen. */
 final class NavBar {
-    static final String ROUTES = "Routes", MAP = "Map", PLAN = "Plan", SETTINGS = "Settings";
+    static final String ROUTES = "Routes", MAP = "Map", PLAN = "Plan", DRIVE = "Drive", SETTINGS = "Settings";
 
     static LinearLayout bar(Activity a, String current) {
         LinearLayout row = new LinearLayout(a);
         row.setBackgroundColor(Ui.SURFACE);
-        String[] icons = {"\u2630", "\u25CE", "\u270E", "\u2699"}; // ☰ ◎ ✎ ⚙
-        String[] pages = {ROUTES, MAP, PLAN, SETTINGS};
+        String[] icons = {"\u2630", "\u25CE", "\u270E", "\u27A4"}; // ☰ ◎ ✎ ➤
+        String[] pages = {ROUTES, MAP, PLAN, DRIVE};
         for (int i = 0; i < pages.length; i++) {
             String page = pages[i];
             boolean on = page.equals(current);
@@ -41,6 +41,7 @@ final class NavBar {
             case MAP: i = new Intent(a, MapActivity.class).putExtra("plan", false); break;
             case PLAN: i = new Intent(a, MapActivity.class).putExtra("plan", true); break;
             case SETTINGS: i = new Intent(a, SettingsActivity.class); break;
+            case DRIVE: i = new Intent(a, DriveActivity.class); break;
             default: i = new Intent(a, MainActivity.class);
         }
         i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
