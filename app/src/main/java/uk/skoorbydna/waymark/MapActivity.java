@@ -263,6 +263,7 @@ public class MapActivity extends Activity implements NavService.Listener {
         snapBtn = btn(planRow1, "");
         planRow2 = new LinearLayout(this);
         Button clear = btn(planRow2, "Clear");
+        Button weather = btn(planRow2, "\u2601 Weather");
         Button save = btn(planRow2, "Save route");
         Button done = btn(planRow2, "Close");
         recPanel = new LinearLayout(this);
@@ -348,6 +349,12 @@ public class MapActivity extends Activity implements NavService.Listener {
                 })
                 .show());
         undo.setOnClickListener(v -> undo());
+        weather.setOnClickListener(v -> {
+            Route pr = planRoute();
+            int pf = prefs.getInt("profile", defaultProfile());
+            String pm = pf >= 1 && pf <= 3 ? "bike" : prefs.getString("mode", "walk");
+            RouteForecast.ask(this, pr, map, pm);
+        });
         clear.setOnClickListener(v -> clearPlan());
         home.setOnClickListener(v -> { if (points.size() > 1) addPoint(points.get(0)); });
         save.setOnClickListener(v -> askName());
@@ -842,6 +849,7 @@ public class MapActivity extends Activity implements NavService.Listener {
         if (busy) return;
         if (!points.isEmpty()) snapshot();
         points.clear();
+        RouteForecast.clear(map);
         legs.clear();
         selected = -1;
         redraw();
@@ -888,6 +896,18 @@ public class MapActivity extends Activity implements NavService.Listener {
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    /** The route as planned so far (null if there isn't one yet). */
+    private Route planRoute() {
+        List<double[]> all = new ArrayList<>();
+        for (List<double[]> leg : legs) all.addAll(leg);
+        if (all.size() < 2) return null;
+        int n = all.size();
+        double[] la = new double[n], lo = new double[n];
+        float[] el = new float[n];
+        for (int i = 0; i < n; i++) { double[] q = all.get(i); la[i] = q[0]; lo[i] = q[1]; el[i] = (float) q[2]; }
+        return Route.fromPoints("Planned route", la, lo, el);
     }
 
     private void saveRoute(String name) {

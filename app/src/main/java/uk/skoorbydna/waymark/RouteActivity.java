@@ -347,6 +347,11 @@ public class RouteActivity extends Activity implements NavService.Listener {
         titleRow = new LinearLayout(this);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
         titleRow.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        Button wx = Ui.button(this, "\u2601 Weather", Ui.GHOST);
+        wx.setTextSize(13);
+        wx.setOnClickListener(v -> RouteForecast.ask(this, route, map,
+                RouteStore.DRIVE_ID.equals(id) ? "drive" : prefs.getString("mode", "walk")));
+        titleRow.addView(wx);
         Button share = Ui.button(this, "\u21EA Share", Ui.GHOST);
         share.setTextSize(13);
         share.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
